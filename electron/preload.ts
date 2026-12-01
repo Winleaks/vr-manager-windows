@@ -1,3 +1,4 @@
+import type { SalesDayBook, SalesIssuer } from '../src/shared/salesDayBook';
 import { contextBridge, ipcRenderer } from 'electron'
 import type { DocumentSyncStatus } from '../src/shared/documentSyncTypes'
 import type { SharedIssuerSettingsInput } from '../src/shared/sharedIssuerSettings'
@@ -159,6 +160,8 @@ export const desktopApi = {
     getInvoiceIssuerChangeOptions: (invoiceId: number): Promise<InvoiceIssuerChangeOptions> => ipcRenderer.invoke('billing:getInvoiceIssuerChangeOptions', invoiceId),
     changeInvoiceIssuer: (input: InvoiceIssuerChangeInput): Promise<{ invoiceId: number; invoiceNumber: string }> => ipcRenderer.invoke('billing:changeInvoiceIssuer', input),
     getStats: (issuerId?: number, from?: string, to?: string) => ipcRenderer.invoke('billing:getStats', issuerId, from, to),
+    getSalesDayBook: (code: SalesIssuer, from: string, to: string): Promise<SalesDayBook> =>
+      ipcRenderer.invoke('billing:getSalesDayBook', code, from, to),
     getPaymentReport: (from: string, to: string) => ipcRenderer.invoke('billing:getPaymentReport', from, to),
     statementDocument: (companyId: number, issuerId: number, from: string, to: string, action: 'open' | 'print' | 'share') => ipcRenderer.invoke('billing:statementDocument', companyId, issuerId, from, to, action),
     getIssuers: () => ipcRenderer.invoke('billing:getIssuers'),

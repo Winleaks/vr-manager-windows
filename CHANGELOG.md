@@ -1,3 +1,8 @@
+### VR - Hub Management v0.1.150
+
+- În Facturare → Exporturi poți salva raportul pentru contabilitate în Excel. Selectezi firma emitentă și intervalul după data emiterii.
+- Sales Day Book include facturile și Credit Notes din registrul normal, cu brut, TVA și net. Credit Notes apar cu sume negative. Documentele anulate sunt excluse.
+
 ## 0.1.149 — 2026-11-18
 
 ### RO

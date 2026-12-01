@@ -65,6 +65,7 @@ const VIEWER_ALLOWED_CHANNELS = new Set([
   'billing:getInvoice',
   'billing:getStats',
   'billing:getPaymentReport',
+  'billing:getSalesDayBook',
   'billing:getSettings',
   'billing:getIssuers',
   'billing:getTestMode',

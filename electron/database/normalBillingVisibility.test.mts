@@ -166,3 +166,57 @@ test('10000 invoices: bounded hydration, full-history search, deterministic page
   console.log(JSON.stringify({invoiceBenchmark:{count:10000,beforeMs:before.elapsed,afterMs:after.elapsed,beforeEventLoopLagMs:before.lag,afterEventLoopLagMs:after.lag}}));
  } finally {db.close();}
 });
+
+test('Sales Day Book exports only visible documents of the issuing company with signed amounts and real Excel dates', async () => {
+  const { db, repo } = fixture();
+  try {
+    db.exec(`ALTER TABLE invoices ADD COLUMN due_date DATE;
+      UPDATE invoices SET invoice_date='2026-08-31', due_date='2026-09-01',
+        total_amount=12, vat_net_amount=10, vat_amount=2, status='credited' WHERE id=1;
+      UPDATE credit_notes SET issue_date='2026-09-01', total_amount=6, vat_amount=1, net_amount=5,
+        customer_snapshot_json='{"companyName":"Issued customer"}' WHERE id=1;
+      INSERT INTO invoices(id,store_id,invoice_number,invoice_date,total_amount,status) VALUES
+        (3,1,'00003','2026-09-01',50,'paid'),(4,1,'VOID','2026-09-01',100,'cancelled'),
+        (5,1,'OTHER','2026-09-01',200,'unpaid');
+      INSERT INTO invoice_identities(invoice_id,issuer_id,series,sequence_number,reference,issuer_snapshot_json)
+        SELECT id,CASE id WHEN 5 THEN 2 ELSE 1 END,'TEST',id,invoice_number,'{}' FROM invoices WHERE id>=3;
+      INSERT INTO credit_notes(company_id,issuer_id,reference,series,sequence_number,issue_date,reason,issuer_snapshot_json,customer_snapshot_json,net_amount,total_amount,status)
+        VALUES(1,1,'VOID-CN','CN',3,'2026-09-01','Fixture','{}','{}',2,2,'cancelled');`);
+    const read = (code = 'goodness', from = '2026-08-31', to = '2026-09-01') => repo.getSalesDayBook(code, from, to);
+    assert.throws(() => read(), /Vizibilitatea/);
+    visibility.replaceNormalBillingVisibility(db, [2]);
+    assert.throws(() => read('all'), /emitent/);
+    assert.throws(() => read('vatra','2026-02-30'), /calendaristică/);
+    assert.throws(() => read('vatra','2026-09-02'), /inversată/);
+    assert.equal(read('vatra').rows[0].reference, 'OTHER');
+    assert.equal(read('vatra').rows.length, 1);
+    assert.equal(read('vatra','2026-09-02','2026-09-02').rows.length, 0);
+    assert.deepEqual(read('goodness','2026-09-01','2026-09-30').rows.map((r: any) => r.reference), ['00003','CN-1']);
+    const report = read();
+    assert.deepEqual(report.rows.map((r: any) => r.reference), ['00003','CN-1','TEST-1']);
+    const { salesDayBookWorkbook } = await import('../../src/utils/salesDayBookWorkbook.ts');
+    const { default: ExcelJS } = await import('exceljs');
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await salesDayBookWorkbook(report));
+    assert.equal(book.worksheets.length, 1);
+    const sheet = book.getWorksheet('Sales Day Book')!;
+    assert.equal(sheet.getCell('B1').value, report.issuerName);
+    assert.deepEqual(sheet.getCell('B2').value, new Date('2026-09-01'));
+    assert.equal(sheet.getCell('B4').value, 'Sales Day Book');
+    assert.equal(sheet.autoFilter, 'A7:G10');
+    assert.deepEqual(Array.from(sheet.getRow(7).values as any[]).slice(1), ['INVOICE#','CUSTOMER','DATE','due date','Gross TOTAL','VAT(£)','Net TOTAL']);
+    assert.equal(sheet.getCell('A8').value, '00003');
+    assert.equal(sheet.getCell('B9').value, 'Issued customer');
+    assert.equal(sheet.getCell('D9').value, null);
+    assert.deepEqual(sheet.getCell('C10').value, new Date('2026-08-31'));
+    assert.deepEqual(sheet.getCell('D10').value, new Date('2026-09-01'));
+    assert.equal(sheet.getCell('C10').numFmt, 'dd/mm/yyyy');
+    assert.equal(sheet.getCell('E10').numFmt, '#,##0.00');
+    for (const [index, amounts] of [[50,0,50],[-6,-1,-5],[12,2,10]].entries()) {
+      const row = sheet.getRow(8 + index);
+      const actual = [5,6,7].map(column => row.getCell(column).value as number);
+      assert.deepEqual(actual, amounts);
+      assert.equal(Math.round(actual[0]*100), Math.round(actual[1]*100) + Math.round(actual[2]*100));
+    }
+  } finally { db.close(); }
+});

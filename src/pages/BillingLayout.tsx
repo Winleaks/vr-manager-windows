@@ -1,5 +1,6 @@
 import { Routes, Route, Link, useLocation } from 'react-router-dom';
-import { LayoutDashboard, FileText, Settings, ArrowLeft, Users, Receipt, Package, ShoppingBag, FileMinus2, FilePlus2, History } from 'lucide-react';
+import { LayoutDashboard, FileText, Settings, ArrowLeft, Users, Receipt, Package, ShoppingBag, Download, FileMinus2, FilePlus2, History } from 'lucide-react';
+import { BillingExports } from './BillingExports';
 import { BillingDashboard } from './BillingDashboard';
 import { BillingClients } from './BillingClients';
 import { BillingInvoices } from './BillingInvoices';
@@ -54,6 +55,7 @@ function Sidebar() {
           <Package size={20} />
           Produse
         </Link>
+        <Link to="/facturare/exporturi" className={`flex items-center gap-3 p-3 rounded-lg font-medium transition-colors ${isActive('/facturare/exporturi') ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'}`}><Download size={20} />Exporturi</Link>
         <Link to="/facturare/setari" className={`flex items-center gap-3 p-3 rounded-lg font-medium transition-colors ${isActive('/facturare/setari') ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'}`}>
           <Settings size={20} />
           Setări Facturare
@@ -79,6 +81,7 @@ export function BillingLayout() {
           <Route path="/credit-notes" element={<BillingCreditNotes />} />
           <Route path="/clienti" element={<BillingClients />} />
           <Route path="/produse" element={<BillingProducts />} />
+          <Route path="/exporturi" element={<BillingExports />} />
           <Route path="/setari" element={<BillingSettings />} />
           <Route path="*" element={<div className="p-8">În lucru...</div>} />
         </Routes>
