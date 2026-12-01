@@ -1,3 +1,7 @@
+## 0.1.152 · 01.12.2026
+
+În Producție zilnică, fiecare produs și variantă are un singur lot pentru data livrării. În detalii apar adăugările succesive ale patiserilor.
+
 ## 0.1.151 · 01.12.2026
 
 În Producție zilnică apar loturile declarate de patiseri pentru ziua livrării, cu un singur total pe produs și variantă. Fiecare lot nou mărește totalul, iar corecțiile îl actualizează. Biroul poate verifica inventarul inițial al produselor finite, înregistra ieșiri și soluționa rebuturi.

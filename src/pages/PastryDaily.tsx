@@ -36,9 +36,9 @@ export function PastryDaily(){
  <label>Livrare <input type="date" className="border rounded p-2" value={day||report?.day||''} onChange={e=>{setData(null);setDay(e.target.value);setSelected('')}}/></label><button onClick={()=>void read()}>Actualizează</button></div>
  {error&&<p role="alert">{error}</p>}{data?.syncIssue&&<p role="alert">{data.syncIssue}</p>}
  {report&&<><strong>Livrare {fmt(report.day)} · {report.lots.reduce((n,l)=>n+l.qty,0)} buc. produse</strong>
- {report.lots.length?<table className="w-full text-left"><thead><tr><th>Produs și variantă</th><th>Total produs</th><th>Înregistrări</th></tr></thead>
+ {report.lots.length?<table className="w-full text-left"><thead><tr><th>Produs și variantă</th><th>Total lot zilnic</th><th>Înregistrări</th></tr></thead>
  <tbody>{dailyProductTotals(report.lots).map(group=><tr key={group.product}><td>{group.label}</td><td><strong>{group.qty}</strong></td>
- <td><details><summary>{group.lots.length===1?'Un lot':group.lots.length+' loturi'}</summary>
+ <td><details><summary>{group.lots.length===1?'O adăugare':group.lots.length+' adăugări'}</summary>
  {group.lots.map(l=><p key={l.id}>{l.qty} buc. · {l.worker} · {new Date(l.time).toLocaleString('ro-RO',{timeZone:'Europe/London'})}{l.revision>0?' · corectat':''}</p>)}</details></td></tr>)}</tbody></table>:<p>Niciun lot declarat pentru această livrare.</p>}
  <details><summary>Stoc de produse finite și mișcări</summary>
  {!!report.totals.length&&<table className="w-full text-left"><thead><tr><th>Articol</th><th>Preluat</th><th>Produs în tură</th><th>Sold fizic</th></tr></thead><tbody>{report.totals.map(t=><tr key={t.product}><td>{name(t.product)}</td><td>{t.opening}</td><td>{report.lots.filter(l=>l.product===t.product).reduce((s,l)=>s+l.qty,0)}</td><td>{t.closing}</td></tr>)}</tbody></table>}
