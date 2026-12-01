@@ -8,3 +8,15 @@ const buns:Record<string,string>={'34741e4d-227b-4f5a-9fb2-78f99bf1a069':'Chifle
 export function pastryName(p:{product?:string;id:string;name:string;variant:string|null}){
  return buns[p.product??p.id]??[p.name,p.variant].filter(Boolean).join(' · ');
 }
+
+/** The report is scoped to one delivery date. Each entry is the current revision of a lot. */
+export function dailyProductTotals(lots:PastryLot[]){
+ const groups=new Map<string,{product:string;label:string;qty:number;lots:PastryLot[]}>();
+ for(const lot of lots){
+  let group=groups.get(lot.product);
+  if(!group){group={product:lot.product,label:pastryName(lot),qty:0,lots:[]};groups.set(lot.product,group)}
+  group.qty+=lot.qty;
+  group.lots.push(lot);
+ }
+ return [...groups.values()].sort((a,b)=>a.label.localeCompare(b.label,'ro'));
+}
