@@ -214,7 +214,25 @@ function ensureDatabaseSuccess(error: unknown): void {
   if (error) throw new Error("database_operation_failed");
 }
 
+async function officePastry(action:string,payload:Record<string,unknown>,credential:ExternalApiCredential){
+  if(credential.id!==Deno.env.get("EXTERNAL_API_BILLING_WRITER_CREDENTIAL_ID"))
+    throw new ExternalApiRequestError(403,"writer_denied","Este necesar calculatorul Writer.");
+  const {data,error}=await supabaseAdmin.rpc("pastry_office",{p_action:action,p_args:payload,p_actor:credential.id});
+  if(error){
+    if(error.code==="P0001"||error.code==="23505")throw new ExternalApiRequestError(409,"stock_conflict",error.code==="23505"?"Operația a fost deja soluționată.":error.message);
+    ensureDatabaseSuccess(error);
+  }
+  return data;
+}
 const actions: Record<string, ActionDefinition> = {
+  "pastry.report": {
+    methods:new Set(["POST"]),scope:"billing:write",mutates:false,
+    handler: (payload,{credential}) => officePastry("report",payload,credential),
+  },
+  "pastry.post": {
+    methods:new Set(["POST"]),scope:"billing:write",mutates:true,
+    handler: (payload,{credential}) => officePastry("post",payload,credential),
+  },
   "driver.cash.subscribe": {
     methods: new Set(["POST"]), scope: "billing:write", mutates: false,
     handler: async (payload, { credential }) => {
@@ -889,4 +907,3 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   }
 });
-

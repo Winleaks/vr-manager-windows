@@ -1,3 +1,4 @@
+import type {OfficeSnapshot,StockEntry} from '../src/shared/pastryDaily';
 import type { SalesDayBook, SalesIssuer } from '../src/shared/salesDayBook';
 import { contextBridge, ipcRenderer } from 'electron'
 import type { DocumentSyncStatus } from '../src/shared/documentSyncTypes'
@@ -37,6 +38,8 @@ export const desktopApi = {
       ipcRenderer.invoke('save-recipe', productId, batchSize, notes, items),
   },
   productions: {
+    pastryReport: (day:string):Promise<OfficeSnapshot> => ipcRenderer.invoke('get-pastry-report',day),
+    pastryPost: (entry:StockEntry):Promise<void> => ipcRenderer.invoke('post-pastry-stock',entry),
     getAll: () => ipcRenderer.invoke('get-productions'),
     add: (productId: number, quantity: number, date: string, notes: string) =>
       ipcRenderer.invoke('add-production', productId, quantity, date, notes),

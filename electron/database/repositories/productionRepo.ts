@@ -15,6 +15,8 @@ export const productionRepo = {
   },
 
   create: (productId: number, quantity: number, date: string, notes: string) => {
+    if(db.prepare('SELECT 1 FROM finished_products f JOIN pastry_managed_products m ON f.external_product_id=m.external_id WHERE f.id=?').get(productId))
+      throw Error('Acest produs este înregistrat din panoul patiseriei.');
     return createProductionTransaction(db, productId, quantity, date, notes);
   }
 };

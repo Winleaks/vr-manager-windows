@@ -44,6 +44,7 @@ const VIEWER_ALLOWED_CHANNELS = new Set([
   'get-finished-products',
   'get-recipe',
   'get-productions',
+  'get-pastry-report',
   'get-stock-movements',
   'get-drivers',
   'get-employees',

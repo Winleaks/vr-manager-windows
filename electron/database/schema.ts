@@ -1,4 +1,7 @@
 export const initialSchema = `
+CREATE TABLE IF NOT EXISTS pastry_daily_cache(day TEXT PRIMARY KEY, payload TEXT NOT NULL, updated TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS pastry_managed_products(external_id TEXT PRIMARY KEY);
+
 CREATE TABLE IF NOT EXISTS categories (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL UNIQUE,
@@ -346,6 +349,24 @@ CREATE INDEX IF NOT EXISTS idx_stock_movements_raw_material ON stock_movements(r
 CREATE INDEX IF NOT EXISTS idx_finished_product_movements_fp ON finished_product_movements(finished_product_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_cash_transactions_day ON cash_transactions(cash_day_id);
 CREATE INDEX IF NOT EXISTS idx_cash_day_events_day ON cash_day_events(cash_day_id, created_at);
+CREATE TABLE IF NOT EXISTS pastry_cash_events(
+ seq INTEGER PRIMARY KEY AUTOINCREMENT, request TEXT NOT NULL UNIQUE, item INTEGER NOT NULL, product TEXT NOT NULL,
+ kind TEXT NOT NULL, qty INTEGER NOT NULL, ref TEXT, sent INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS pastry_cash_pending ON pastry_cash_events(sent,seq);
+CREATE TRIGGER IF NOT EXISTS pastry_cash_sale AFTER INSERT ON cash_transaction_items
+ WHEN EXISTS(SELECT 1 FROM finished_products f JOIN pastry_managed_products m ON m.external_id=f.external_product_id WHERE f.id=NEW.finished_product_id)
+ BEGIN
+ SELECT CASE WHEN NEW.quantity<>CAST(NEW.quantity AS INTEGER) OR NEW.quantity<=0 THEN RAISE(ABORT,'Cantitate de patiserie nevalidă') END;
+ INSERT INTO pastry_cash_events(request,item,product,kind,qty)
+ SELECT lower(hex(randomblob(16))),NEW.id,f.external_product_id,'cash_sale',NEW.quantity FROM finished_products f WHERE f.id=NEW.finished_product_id;
+ END;
+CREATE TRIGGER IF NOT EXISTS pastry_cash_return BEFORE DELETE ON cash_transaction_items
+ BEGIN
+ INSERT INTO pastry_cash_events(request,item,product,kind,qty,ref)
+ SELECT lower(hex(randomblob(16))),OLD.id,product,'cash_return',qty,request FROM pastry_cash_events e WHERE item=OLD.id AND kind='cash_sale' AND NOT EXISTS(SELECT 1 FROM pastry_cash_events r WHERE r.ref=e.request)
+ ORDER BY seq DESC LIMIT 1;
+ END;
 CREATE INDEX IF NOT EXISTS idx_cash_transaction_items_tx ON cash_transaction_items(transaction_id);
 CREATE INDEX IF NOT EXISTS idx_companies_supabase ON companies(supabase_company_id);
 CREATE INDEX IF NOT EXISTS idx_companies_cui ON companies(cui);

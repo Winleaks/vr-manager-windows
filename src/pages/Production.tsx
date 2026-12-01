@@ -1,3 +1,4 @@
+import {PastryDaily} from './PastryDaily';
 import { notify } from '../utils/feedback';
 import React, { useState, useEffect } from 'react';
 import { api } from '../shared/api';
@@ -71,6 +72,7 @@ export default function Production() {
         </button>
       </div>
 
+      <PastryDaily/>
       <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
         <table className="w-full text-left border-collapse">
           <thead>

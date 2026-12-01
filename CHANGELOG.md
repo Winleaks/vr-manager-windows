@@ -1,3 +1,7 @@
+## 0.1.151 · 01.12.2026
+
+În Producție zilnică apar loturile declarate de patiseri pentru ziua livrării, inclusiv corecțiile. Biroul poate verifica inventarul inițial al produselor finite, înregistra ieșiri și soluționa rebuturi.
+
 ### VR - Hub Management v0.1.150
 
 - În Facturare → Exporturi poți salva raportul pentru contabilitate în Excel. Selectezi firma emitentă și intervalul după data emiterii.

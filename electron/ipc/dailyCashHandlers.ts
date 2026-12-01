@@ -1,3 +1,4 @@
+import {flushPastrySales} from '../integrations/pastryReport';
 import { driverCollectionsReport } from '../database/driverCollections';
 import {db} from '../database/db';
 import {correctHubDriverCash,driverCashStatus,retryDriverCashConflict,resumeDriverCashSync,discardRejectedDriverCashOffice,resolveDriverCashReview,wakeDriverCashSync} from '../integrations/driverCashSync';
@@ -59,7 +60,9 @@ export function registerDailyCashHandlers() {
     return cashRepo.getTransactions(dayId);
   });
   handleTrustedIpc('add-cash-transaction', (_e, data) => {
-    return cashRepo.addTransaction(data);
+    const result=cashRepo.addTransaction(data);
+    void flushPastrySales().catch(()=>{/* durable queue is retried on refresh */});
+    return result;
   });
   handleTrustedIpc('close-cash-day', (_e, dayId) => {
     return cashRepo.closeDay(dayId);
@@ -110,6 +113,8 @@ export function registerDailyCashHandlers() {
   handleTrustedIpc('delete-cash-transaction', (_e, transactionId,expectedRevision) => {
     const linked = db.prepare('SELECT r.revision AS driver_cash_revision FROM cash_transactions t JOIN driver_cash_receipts r ON r.root_id=t.driver_cash_root WHERE t.id=?').get(transactionId) as {driver_cash_revision:number}|undefined;
     if (linked) return correctHubDriverCash(transactionId,0,expectedRevision);
-    return cashRepo.deleteTransaction(transactionId);
+    const result=cashRepo.deleteTransaction(transactionId);
+    void flushPastrySales().catch(()=>{/* durable queue is retried on refresh */});
+    return result;
   });
 }

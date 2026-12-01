@@ -362,3 +362,18 @@ test('manual stock adjustment rejects invalid stock and records valid changes', 
     connection.close();
   }
 });
+
+test('a managed pastry cash sale and its reversal enqueue matching stock operations once',()=>{
+  const connection=createDatabase();
+  try{
+    const product=Number(connection.prepare("INSERT INTO finished_products(name,current_stock,external_product_id) VALUES('Pateu',10,'bakery-test')").run().lastInsertRowid);
+    connection.prepare("INSERT INTO pastry_managed_products VALUES('bakery-test')").run();
+    const day=Number(connection.prepare("INSERT INTO cash_days(date,opening_balance) VALUES('2030-01-02',0)").run().lastInsertRowid);
+    const tx=addCashTransaction(connection,{cash_day_id:day,type:'IN',category:'direct_sale',amount:4,items:[{finished_product_id:product,quantity:2,unit_price:2}]});
+    deleteCashTransaction(connection,tx);
+    const rows=connection.prepare('SELECT kind,request,ref,qty FROM pastry_cash_events ORDER BY seq').all() as {kind:string;request:string;ref:string|null;qty:number}[];
+    assert.deepEqual(rows.map(r=>[r.kind,r.qty]),[['cash_sale',2],['cash_return',2]]);
+    assert.equal(rows[1].ref,rows[0].request);
+    assert.notEqual(rows[1].request,rows[0].request);
+  }finally{connection.close()}
+});
