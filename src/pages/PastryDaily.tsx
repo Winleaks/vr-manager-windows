@@ -1,3 +1,4 @@
+import {NumericInput} from '../components/NumericInput';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {api} from '../shared/api';
 import {dailyProductTotals,pastryName,type OfficeSnapshot,type StockEntry} from '../shared/pastryDaily';
@@ -47,7 +48,7 @@ export function PastryDaily(){
  <label>Produs<select required value={selected} onChange={e=>{setSelected(e.target.value);setQty('')}}><option value="">Alege produsul</option>{report.products.map(p=><option key={p.id} value={p.id}>{pastryName(p)}</option>)}</select></label>
  {product&&(product.localStock==null?<p>Verifică asocierea din catalog și unitatea de producție înainte de inventar.</p>:<>
  {product.shelf==null?<p>Sold în VR Management: {product.localStock}. Introdu cantitatea numărată pe raft.</p>:<label>Motiv<select value={kind} onChange={e=>setKind(e.target.value)}>{['waste','sale','employee','other','recount'].map(k=><option key={k} value={k}>{kinds[k]}</option>)}</select></label>}
- <label>Cantitate ({product.stockUnit})<input type="number" className="border w-24" required min={product.shelf==null||kind==='recount'?0:1} max={kind==='recount'?2147483647:product.shelf??2147483647} step="1" value={qty} onChange={e=>setQty(e.target.value)}/></label>
+ <label>Cantitate ({product.stockUnit})<NumericInput integer className="border w-24" required min={product.shelf==null||kind==='recount'?0:1} max={kind==='recount'?2147483647:product.shelf??2147483647} value={qty} onValueChange={setQty}/></label>
  <label>Observație<input className="border" required={['other','recount'].includes(kind)&&product.shelf!=null} value={note} onChange={e=>setNote(e.target.value)}/></label>
  <button className="p-2 bg-blue-700 text-white rounded" disabled={!editable}>{product.shelf==null?'Confirmă inventarul fizic':kind==='recount'?'Confirmă soldul numărat':'Înregistrează ieșirea'}</button></>)}</form>}
  <p role="status">{notice}</p></details></>}
