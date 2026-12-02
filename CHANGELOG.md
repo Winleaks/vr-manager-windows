@@ -1,3 +1,8 @@
+### VR - Hub Management v0.1.153
+
+- Daily Cash transmite revizia încasării afișate la ștergerea unei încasări de șofer.
+- Când o încasare s-a modificat între timp, ecranul reîncarcă datele pentru verificare și o nouă confirmare.
+
 ## 0.1.152 · 01.12.2026
 
 În Producție zilnică, fiecare produs și variantă are un singur lot pentru data livrării. În detalii apar adăugările succesive ale patiserilor.

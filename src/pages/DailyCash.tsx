@@ -1,3 +1,4 @@
+import { isStaleDriverReceipt, reviewDriverReceipt } from '../shared/driverCashRevision';
 import { DriverCollectionsReport } from '../components/DriverCollectionsReport';
 import { confirmAction, notify } from '../utils/feedback';
 import { useCallback, useEffect, useState } from 'react';
@@ -68,13 +69,18 @@ export function DailyCash() {
     void reloadData();
   }, [reloadData, storeTransactions]);
 
-  const handleDeleteTransaction = async (id: number) => {
+  const handleDeleteTransaction = async (id: number, expectedRevision: number | undefined) => {
     if ((await confirmAction('Ești sigur că vrei să ștergi această tranzacție din registru?'))) {
       try {
-        await api.dailyCash.deleteTransaction(id);
+        await api.dailyCash.deleteTransaction(id, expectedRevision);
         await loadData();
         await reloadData();
       } catch (error: any) {
+        if (isStaleDriverReceipt(error)) {
+          await reloadData();
+          notify(reviewDriverReceipt);
+          return;
+        }
         notify(error?.message || 'Tranzacția nu a putut fi ștearsă.');
       }
     }
@@ -322,7 +328,7 @@ export function DailyCash() {
                         <td className="px-6 py-4 text-right">
                           {deviceRole === 'writer' && Number(t.cash_day_closed) === 0 && t.category !== 'cash_adjustment' ? (
                             <button
-                              onClick={() => handleDeleteTransaction(t.id)}
+                              onClick={() => handleDeleteTransaction(t.id, t.driver_cash_revision)}
                               className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
                               title="Șterge tranzacția"
                             >

@@ -1,3 +1,4 @@
+import { isStaleDriverReceipt, reviewDriverReceipt } from '../shared/driverCashRevision';
 import {useEffect,useState} from 'react';
 import {api} from '../shared/api';
 export function DriverCashStatus({writer,onChanged}:{writer:boolean;onChanged:()=>Promise<void>}) {
@@ -16,7 +17,14 @@ export function DriverCashStatus({writer,onChanged}:{writer:boolean;onChanged:()
   async function action(work:()=>Promise<unknown>) {
     if(busy)return;setBusy(true);setError('');
     try {await work();setEditing(null);await onChanged();setStatus(await api.dailyCash.getDriverCashStatus());}
-    catch(e:any){setError(e?.message||'Operația necesită verificare.');}
+    catch(e:any){
+      if (isStaleDriverReceipt(e)) {
+        setEditing(null);
+        setError(reviewDriverReceipt);
+        try { setStatus(await api.dailyCash.getDriverCashStatus()); await onChanged(); }
+        catch { setError('Lista încasărilor nu a putut fi actualizată. Reîncarcă pagina.'); }
+      } else setError(e?.message||'Operația necesită verificare.');
+    }
     finally{setBusy(false);}
   }
   if(!status)return error?<p role="alert" className="text-red-700">{error}</p>:null;

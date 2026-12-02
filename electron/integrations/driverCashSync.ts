@@ -1,3 +1,4 @@
+import { staleDriverReceipt } from '../../src/shared/driverCashRevision.ts';
 import {decideManualReview,manualCashCandidates,manuallyResolvedRoot} from '../database/driverCashReview';
 import {validateCashPage,setDriverCashPriority} from './driverCashQueue';
 import {deferDriverCash} from '../database/driverCashQueue';
@@ -122,7 +123,7 @@ export async function correctHubDriverCash(transactionId: number | string, amoun
   const row = typeof transactionId === 'string' ? db.prepare('SELECT * FROM driver_cash_receipts WHERE root_id=?').get(transactionId) as any
     : db.prepare(`SELECT r.* FROM cash_transactions t JOIN driver_cash_receipts r ON r.root_id=t.driver_cash_root WHERE t.id=?`).get(transactionId) as any;
   if (!row) throw new Error('Încasarea nu există.');
-  if (row.revision!==expectedRevision) throw new Error('Încasarea s-a modificat. Reîncarcă pagina.');
+  if (row.revision!==expectedRevision) throw new Error(staleDriverReceipt);
   const previous = db.prepare('SELECT * FROM driver_cash_office_outbox WHERE root_id=?').get(row.root_id) as any;
   if (previous) {
     if (JSON.parse(previous.payload).amount_pence!==Math.round(amount*100)) throw new Error('Există deja o corectare în așteptare.');

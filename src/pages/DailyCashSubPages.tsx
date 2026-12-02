@@ -1,3 +1,4 @@
+import { isStaleDriverReceipt, reviewDriverReceipt } from '../shared/driverCashRevision';
 import {DriverCashStatus} from '../components/DriverCashStatus';
 import { confirmAction, notify } from '../utils/feedback';
 import React, { useEffect, useState } from 'react';
@@ -76,6 +77,12 @@ export function TransactionHistoryPage({ title, category, icon, color, modalType
       setEditingReceipt(null);
       await loadData();
     } catch (error: any) {
+      if (isStaleDriverReceipt(error)) {
+        setEditingReceipt(null);
+        await loadData();
+        notify(reviewDriverReceipt);
+        return;
+      }
       notify(error?.message || 'Încasarea nu a putut fi modificată.');
     }
   };
@@ -86,6 +93,12 @@ export function TransactionHistoryPage({ title, category, icon, color, modalType
       await api.dailyCash.deleteTransaction(transaction.id,transaction.driver_cash_revision);
       await loadData();
     } catch (error: any) {
+      if (isStaleDriverReceipt(error)) {
+        setEditingReceipt(null);
+        await loadData();
+        notify(reviewDriverReceipt);
+        return;
+      }
       notify(error?.message || 'Încasarea nu a putut fi ștearsă.');
     }
   };

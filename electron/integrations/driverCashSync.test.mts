@@ -1,3 +1,4 @@
+import * as revisionMessages from '../../src/shared/driverCashRevision.ts';
 import * as queue from './driverCashQueue.ts';
 import * as queueDb from '../database/driverCashQueue.ts';
 import * as review from '../database/driverCashReview.ts';
@@ -39,6 +40,7 @@ function fixture() {
   return true;
  },fetchEntitySnapshot:async(ids:string[])=>{state.snapshots.push(ids);return {companies:[{id:company,name:'Company'}],stores:[{id:store,name:'Store',company:{id:company,name:'Company'}}]};}};
  const mocks:any={
+  '../../src/shared/driverCashRevision.ts':revisionMessages,
   './driverCashQueue':queue,'../database/driverCashQueue':queueDb,'../database/driverCashReview':review,
   'node:crypto':{randomUUID},'../database/db':{db,waitForDatabaseReady:async()=>{}},'../device/deviceRole':{getDeviceRole:()=>state.role},
   './vrBakerIntegration':{createVrBakerClient:()=>mockClient},'./driverCashProcessor':processor,'../database/driverCash':cash,
@@ -128,4 +130,15 @@ test('a still-pending receipt retains its known retry deadline, and a confirmed 
   f.state.incoming=[{...f.c,state:'CONFLICT',hub_result:{error:'Office review required'}}];
   await f.api.syncDriverCash();assert.equal(f.api.nextDriverCashRetry(),null);
  }finally{f.db.close();}
+});
+
+test('office cancellation uses the displayed revision and rejects stale edits before enqueueing', async () => {
+  const { db, c, api } = fixture();
+  try {
+    cash.applyDriverCash(db, c);
+    const transaction = db.prepare('SELECT id FROM cash_transactions WHERE driver_cash_root=?').get(c.root_operation_id) as { id: number };
+    await assert.rejects(api.correctHubDriverCash(transaction.id, 4, c.revision - 1), revisionMessages.isStaleDriverReceipt);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM driver_cash_office_outbox').pluck().get(), 0);
+    assert.equal(await api.correctHubDriverCash(transaction.id, 0, c.revision), true);
+  } finally { db.close(); }
 });
