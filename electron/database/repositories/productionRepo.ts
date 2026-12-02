@@ -5,7 +5,7 @@ import { productDisplayName } from '../productDisplayName';
 export const productionRepo = {
   getAll: () => {
     const rows = db.prepare(`
-      SELECT p.*, COALESCE(NULLIF(cp.name, ''), fp.name) as product_name, cp.variant_label, fp.production_unit
+      SELECT p.*, COALESCE(NULLIF(cp.name, ''), fp.name) as product_name, cp.variant_label, fp.production_unit, fp.external_product_id
       FROM productions p
       JOIN finished_products fp ON p.finished_product_id = fp.id
       LEFT JOIN cloud_products cp ON cp.supabase_product_id = fp.external_product_id

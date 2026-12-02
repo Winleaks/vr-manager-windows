@@ -37,7 +37,9 @@ async function loadPastryReport(day:string):Promise<OfficeSnapshot>{
   }
  }
  const saved=(day?connection.prepare('SELECT payload,updated FROM pastry_daily_cache WHERE day=?').get(day):
-   connection.prepare('SELECT payload,updated FROM pastry_daily_cache ORDER BY updated DESC LIMIT 1').get()) as {payload:string;updated:string}|undefined;
+   connection.prepare(`SELECT payload,updated FROM pastry_daily_cache WHERE day=(
+     SELECT json_extract(payload,'$.activeDay') FROM pastry_daily_cache ORDER BY updated DESC LIMIT 1
+   )`).get()) as {payload:string;updated:string}|undefined;
  if(!saved)throw Error('Raportul acestei zile nu a fost sincronizat de calculatorul Writer.');
  return {report:JSON.parse(saved.payload),updated:saved.updated,online:false,writer};
 }

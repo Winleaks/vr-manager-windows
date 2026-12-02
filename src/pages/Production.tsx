@@ -1,28 +1,76 @@
 import {PastryDaily} from './PastryDaily';
 import { notify } from '../utils/feedback';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../shared/api';
-import { Plus, Check, Factory } from 'lucide-react';
+import { Plus, RefreshCw, Factory } from 'lucide-react';
+import { productionRows, shiftDate, type ManualProduction, type OfficeSnapshot } from '../shared/pastryDaily';
 import { NumericInput } from '../components/NumericInput';
 
 export default function Production() {
-  const [productions, setProductions] = useState<any[]>([]);
+  const [productions, setProductions] = useState<ManualProduction[]>([]);
   const [finishedProducts, setFinishedProducts] = useState<any[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
-  const [productionDate, setProductionDate] = useState(new Date().toISOString().split('T')[0]);
+  const [selectedDay, setSelectedDay] = useState('');
+  const [snapshot, setSnapshot] = useState<OfficeSnapshot | null>(null);
+  const [reportError, setReportError] = useState('');
+  const [manualError, setManualError] = useState('');
+  const [manualLoaded, setManualLoaded] = useState(false);
+  const [isWriter, setIsWriter] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [productionDate, setProductionDate] = useState('');
+  const request = useRef(0);
+  const day = selectedDay || (snapshot ? shiftDate(snapshot.report.day, -1) : '');
+  const rows = productionRows(day, snapshot?.report, productions);
+
+  const read = useCallback(async () => {
+    const seq = ++request.current;
+    try {
+      const next = await api.productions.pastryReport(selectedDay ? shiftDate(selectedDay, 1) : '');
+      if (seq === request.current) {
+        setSnapshot(next);
+        setReportError('');
+      }
+    } catch (error) {
+      if (seq === request.current) setReportError(error instanceof Error ? error.message : 'Raport indisponibil.');
+    }
+  }, [selectedDay]);
+
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      if (!document.hidden) await read();
+      if (!stopped) timer = setTimeout(poll, 10000);
+    }
+    void poll();
+    return () => { stopped = true; request.current++; clearTimeout(timer); };
+  }, [read]);
+
+  function selectDay(value: string) {
+    request.current++;
+    setSnapshot(null);
+    setReportError('');
+    setSelectedDay(value);
+  }
   const [notes, setNotes] = useState('');
   const [items, setItems] = useState([{ finished_product_id: '', quantity_produced: '1' }]);
 
   useEffect(() => {
-    loadData();
+    void loadData();
+    void api.system.getDeviceRole().then(device => setIsWriter(device.role === 'writer')).catch(() => setIsWriter(false));
   }, []);
 
   const loadData = async () => {
-    const prods = await api.productions.getAll();
-    setProductions(prods);
-    const fp = await api.finishedProducts.getAll();
-    setFinishedProducts(fp);
+    try {
+      const [entries, products] = await Promise.all([api.productions.getAll(), api.finishedProducts.getAll()]);
+      setProductions(entries);
+      setFinishedProducts(products);
+      setManualLoaded(true);
+      setManualError('');
+    } catch {
+      setManualError('Producția manuală nu a putut fi încărcată.');
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -33,6 +81,9 @@ export default function Production() {
       return;
     }
 
+    if (saving) return;
+    setSaving(true);
+    let saved = 0;
     try {
       for (const item of validItems) {
         await api.productions.add(
@@ -41,82 +92,82 @@ export default function Production() {
           productionDate,
           notes
         );
+        saved++;
       }
       setIsModalOpen(false);
-      loadData();
+      if (day !== productionDate) selectDay(productionDate);
       notify("Producție înregistrată cu succes! Materiile prime au fost scăzute automat.");
     } catch (err: any) {
       notify(`Eroare: ${err.message || "A apărut o problemă la înregistrare."}`);
-      console.error(err);
+      if (saved) setItems(validItems.slice(saved));
+    } finally {
+      await loadData();
+      setSaving(false);
     }
   };
 
   return (
-    <div className="p-8 max-w-6xl mx-auto">
-      <div className="flex justify-between items-center mb-8">
-        <div>
-          <h1 className="text-3xl font-bold text-slate-800">Producție Zilnică</h1>
-          <p className="text-slate-500 mt-1">Înregistrează produsele fabricate și consumul de materii prime se calculează automat.</p>
+    <div className="space-y-5">
+      <h1 className="text-2xl font-bold text-slate-800">Producție zilnică</h1>
+      <section aria-label="Producția zilei" className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 p-4">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="grid gap-1 text-sm font-medium text-slate-700">Ziua producției
+              <input type="date" value={day} onChange={e => selectDay(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-800 focus:ring-2 focus:ring-blue-500" />
+            </label>
+            <button type="button" aria-label="Actualizează producția" title="Actualizează producția"
+              onClick={() => { void read(); void loadData(); }}
+              className="rounded-lg border border-slate-300 p-2.5 text-slate-600 hover:bg-slate-50"><RefreshCw size={16}/></button>
+          </div>
+          {isWriter && <button type="button" disabled={!day || !manualLoaded}
+            onClick={() => {
+              setProductionDate(day);
+              setNotes('');
+              setItems([{ finished_product_id: '', quantity_produced: '1' }]);
+              setIsModalOpen(true);
+            }}
+            className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700 disabled:opacity-50">
+            <Factory size={18}/> Înregistrează producție
+          </button>}
         </div>
-        <button
-          onClick={() => {
-            setProductionDate(new Date().toISOString().split('T')[0]);
-            setNotes('');
-            setItems([{ finished_product_id: '', quantity_produced: '1' }]);
-            setIsModalOpen(true);
-          }}
-          className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg flex items-center gap-2 font-medium transition-colors"
-        >
-          <Factory size={20} />
-          Înregistrează Producție
-        </button>
-      </div>
-
-      <PastryDaily/>
-      <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 text-sm uppercase tracking-wider">
-              <th className="p-4 font-semibold">Data</th>
-              <th className="p-4 font-semibold">Produs Finit</th>
-              <th className="p-4 font-semibold text-right">Cantitate</th>
-              <th className="p-4 font-semibold">UM</th>
-              <th className="p-4 font-semibold">Note</th>
-              <th className="p-4 font-semibold text-center">Status</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {productions.map((item, i) => (
-              <tr key={i} className="hover:bg-slate-50 transition-colors">
-                <td className="p-4 text-slate-800 font-medium">{item.production_date}</td>
-                <td className="p-4 text-blue-700 font-semibold">{item.product_name}</td>
-                <td className="p-4 text-right font-bold text-slate-800">{item.quantity_produced}</td>
-                <td className="p-4 text-slate-500">{item.production_unit}</td>
-                <td className="p-4 text-slate-500 text-sm">{item.notes || '-'}</td>
-                <td className="p-4 text-center">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                    <Check size={12} /> Confirmat
-                  </span>
-                </td>
-              </tr>
-            ))}
-            {productions.length === 0 && (
-              <tr>
-                <td colSpan={6} className="p-8 text-center text-slate-500">
-                  Nu ai înregistrat încă nicio producție.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-
+        {snapshot && <p className="px-4 py-2 text-xs text-slate-500">
+          {snapshot.online ? 'Actualizat' : 'Ultima situație sincronizată'} · {new Date(snapshot.updated).toLocaleString('ro-RO')}
+        </p>}
+        {[reportError, manualError, snapshot?.syncIssue].filter(Boolean).map(message =>
+          <p key={message} role="alert" className="bg-amber-50 px-4 py-2 text-sm text-amber-900">{message}</p>)}
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-y border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-600">
+              <tr>{['Data', 'Produs finit', 'Cantitate', 'UM', 'Note', 'Status'].map((heading, index) =>
+                <th key={heading} scope="col" className={index === 2 ? 'px-4 py-3 text-right' : 'px-4 py-3'}>{heading}</th>)}</tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {rows.map(row => <tr key={row.key} className="hover:bg-slate-50">
+                <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-600">{day.split('-').reverse().join('.')}</td>
+                <th scope="row" className="px-4 py-3 font-semibold text-slate-800">{row.label}</th>
+                <td className="px-4 py-3 text-right font-semibold tabular-nums">{row.quantity.toLocaleString('ro-RO')}</td>
+                <td className="px-4 py-3 text-slate-600">{row.unit}</td>
+                <td className="max-w-xs break-words px-4 py-3 text-slate-600">{row.notes.join(' · ') || '—'}</td>
+                <td className="px-4 py-3"><span className="inline-block rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800">
+                  {row.pastry && row.manual ? 'Patiserie și manual' : row.pastry ? 'Declarat de patiserie' : 'Înregistrat manual'}
+                </span></td>
+              </tr>)}
+              {!rows.length && <tr><td colSpan={6} className="p-8 text-center text-slate-500" role="status">
+                {reportError || manualError ? 'Date incomplete pentru ziua producției.' : snapshot && manualLoaded ?
+                  'Nicio producție pentru această zi.' : 'Se încarcă producția…'}
+              </td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {snapshot && <PastryDaily key={snapshot.report.day} data={snapshot} error={reportError} read={read}/>}
       {isModalOpen && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden">
+          <div role="dialog" aria-modal="true" aria-label="Înregistrare producție" className="bg-white rounded-xl shadow-xl w-full max-w-md max-h-full overflow-y-auto">
             <div className="flex justify-between items-center p-6 border-b border-slate-100">
               <h2 className="text-xl font-bold text-slate-800">Înregistrare Producție</h2>
-              <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+              <button aria-label="Închide" disabled={saving} onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-slate-600">
                 &times;
               </button>
             </div>
@@ -197,10 +248,10 @@ export default function Production() {
                 />
               </div>
               <div className="pt-4 border-t border-slate-100 flex justify-end gap-3">
-                <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg font-medium transition-colors">
+                <button type="button" disabled={saving} onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg font-medium transition-colors">
                   Anulează
                 </button>
-                <button type="submit" className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg font-medium transition-colors shadow-sm">
+                <button disabled={saving} type="submit" className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg font-medium transition-colors shadow-sm">
                   Înregistrează
                 </button>
               </div>

@@ -20,3 +20,56 @@ export function dailyProductTotals(lots:PastryLot[]){
  }
  return [...groups.values()].sort((a,b)=>a.label.localeCompare(b.label,'ro'));
 }
+
+/** Shift dates are calendar dates. UTC arithmetic avoids DST and host timezone offsets. */
+export function shiftDate(day: string, offset: -1 | 1) {
+  const date = new Date(day + 'T00:00:00Z');
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+export interface ManualProduction {
+  finished_product_id: number;
+  external_product_id: string | null;
+  production_date: string;
+  product_name: string;
+  production_unit: string;
+  quantity_produced: number;
+  notes: string | null;
+}
+
+interface ProductionRow {
+  key: string;
+  label: string;
+  unit: string;
+  quantity: number;
+  notes: string[];
+  pastry: boolean;
+  manual: boolean;
+}
+
+export function productionRows(day: string, report: PastryReport | undefined, manual: ManualProduction[]) {
+  const rows = new Map<string, ProductionRow>();
+  function add(id: string, label: string, unit: string, qty: number, pastry: boolean, note?: string | null) {
+    const key = JSON.stringify([id, unit.trim().toLowerCase()]);
+    const row = rows.get(key) ?? { key, label, unit, quantity: 0, notes: [] as string[], pastry: false, manual: false };
+    row.quantity += qty;
+    if (pastry) row.pastry = true;
+    else row.manual = true;
+    if (note?.trim() && !row.notes.includes(note.trim())) row.notes.push(note.trim());
+    rows.set(key, row);
+  }
+
+  if (report && shiftDate(report.day, -1) === day) {
+    const units = new Map(report.products.map(product => [product.id, product.stockUnit]));
+    for (const group of dailyProductTotals(report.lots)) {
+      if (group.qty > 0) add('catalog:' + group.product, group.label, units.get(group.product) || 'buc', group.qty, true);
+    }
+  }
+  for (const entry of manual) {
+    if (entry.production_date !== day) continue;
+    const id = entry.external_product_id ? 'catalog:' + entry.external_product_id : 'local:' + entry.finished_product_id;
+    add(id, entry.product_name, entry.production_unit, entry.quantity_produced, false, entry.notes);
+  }
+  return [...rows.values()].sort((a, b) => a.label.localeCompare(b.label, 'ro'));
+}
