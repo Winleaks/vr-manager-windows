@@ -1,3 +1,4 @@
+import {stagePastryStock,replayPastryStock} from './pastryStock';
 import { ProtectedPublicationReceipts } from './publicationReceipts.ts';
 import { prepareInvoiceHandoff, activateInvoiceHandoff } from '../database/invoiceHandoffs.ts';
 import { beginTransfer, completeTransfer, transferBlock, transferFingerprint, transferCreditAmount, validateTransfer, assertTransfersUnchanged } from './transfer.ts';
@@ -383,6 +384,7 @@ async function stageProtectedMutation(webContentsId: number, operationId: string
   if (latest.processedOperations.includes(operationId)) return latest;
   const next = structuredClone(latest);
   apply(next, operationId);
+  stagePastryStock(db,latest,next,eventType);
   if (eventType !== 'protected_card_transfer_begin' && eventType !== 'protected_card_transfer_commit') assertTransfersUnchanged(session.vault, next);
   next.revision++;
   next.updatedAt = new Date().toISOString();
@@ -421,12 +423,14 @@ async function stageProtectedMutation(webContentsId: number, operationId: string
   for (const current of sessions.values()) if (current.role === 'writer') {
     current.vault = next; current.envelope = envelope;
   }
+  replayPastryStock(db,next);
   void protectedUploader.start();
   return next;
 }
 
 function setSession(session: Session) {
   session.role ??= getDeviceRole();
+  if(session.role==='writer')replayPastryStock(db,session.vault);
   const prior = sessionTimers.get(session.webContentsId);
   if (prior) clearTimeout(prior);
   session.lastActivity = Date.now();
@@ -662,6 +666,7 @@ async function mutate(
     if (latest.vault.processedOperations.includes(operationId)) return restoreLatestSession();
     const next = structuredClone(latest.vault);
     apply(next, operationId);
+    stagePastryStock(db,latest.vault,next,eventType);
     if (eventType !== 'protected_card_transfer_begin' && eventType !== 'protected_card_transfer_commit') assertTransfersUnchanged(latest.vault, next);
     next.revision += 1;
     next.updatedAt = new Date().toISOString();

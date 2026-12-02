@@ -87,6 +87,8 @@ export function activateInvoiceHandoff(db: Database.Database, vault: ProtectedRe
       db.prepare('INSERT INTO invoice_credit_applications(credit_entry_id,invoice_id,amount,reason,applied_at) VALUES(?,?,?,?,?)')
         .run(entryId,target.invoiceId,credit.amount,'Credit preluat la emiterea facturii',credit.date);
     }
+    for(const [product,qty] of Object.entries(source.pastryPosted??{}))
+      db.prepare('INSERT INTO pastry_invoice_stock(invoice,product,qty) VALUES(?,?,?)').run(target.invoiceId,product,qty);
     const paid = data.payments.reduce((sum,row)=>sum+cents(row.amount),0);
     db.prepare("UPDATE invoice_handoffs SET state='ready' WHERE operation_id=?").run(source.transfer!.operationId);
     db.prepare('UPDATE invoices SET paid_amount=?,status=? WHERE id=?').run(paid/100,paid===cents(data.total)?'paid':'partial',target.invoiceId);

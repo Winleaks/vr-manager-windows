@@ -1,3 +1,4 @@
+import {flushPastrySales,readPastryReport} from './integrations/pastryReport';
 import {startDriverCashSync,stopDriverCashSync} from './integrations/driverCashNotifications';
 import {startBillingPublisher} from './integrations/billingPublisher';
 import { startDocumentSync } from './integrations/documentSync';
@@ -279,6 +280,12 @@ app.whenReady().then(async () => {
   registerRawMaterialHandlers()
   registerFinishedProductHandlers()
   registerRecipeHandlers()
+  const syncPastryStock=()=>{if(getDeviceRole()==='writer')void flushPastrySales().catch(()=>{/* persisted for retry */})};
+  const refreshStock=()=>{if(getDeviceRole()==='writer')void readPastryReport('').catch(()=>{/* offline cache remains available */})};
+  refreshStock();
+  setInterval(refreshStock,60000).unref();
+  syncPastryStock();
+  setInterval(syncPastryStock,10000).unref();
   registerProductionHandlers()
   registerStockMovementHandlers()
   registerSystemHandlers()

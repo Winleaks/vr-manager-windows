@@ -8,7 +8,7 @@ async function loadPastryReport(day:string):Promise<OfficeSnapshot>{
  if(day&&!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('Dată invalidă.');
  if(writer){
   let syncIssue='';
-  try{await flushPastrySales()}catch{syncIssue='O vânzare din casă așteaptă sincronizarea. Verifică soldul și conexiunea.'}
+  try{await flushPastrySales()}catch{syncIssue='O mișcare de stoc așteaptă sincronizarea. Verifică soldul și conexiunea.'}
   let report:PastryReport|undefined;
   try{report=await createVrBakerClient().request<PastryReport>('pastry.report',day?{day}:{})}
   catch(error){
@@ -18,6 +18,11 @@ async function loadPastryReport(day:string):Promise<OfficeSnapshot>{
   if(report){
    const snapshot=report,updated=new Date().toISOString();
    connection.transaction(()=>{
+    if(snapshot.aliases){
+     connection.prepare('DELETE FROM pastry_sku_stock').run();
+     const alias=connection.prepare('INSERT INTO pastry_sku_stock VALUES(?,?)');
+     for(const [sku,product] of Object.entries(snapshot.aliases))alias.run(sku,product);
+    }
     const match=connection.prepare('SELECT current_stock,production_unit FROM finished_products WHERE external_product_id=? AND is_active=1');
     const write=connection.prepare('UPDATE finished_products SET current_stock=? WHERE external_product_id=? AND current_stock<>? AND is_active=1');
     for(const product of snapshot.products){

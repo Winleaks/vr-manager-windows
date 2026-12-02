@@ -1,3 +1,4 @@
+import {invoiceStockRows,invoiceStockDelta,changeInvoiceStockState} from '../pastryInvoiceStock.ts';
 import { normalBillingReadDatabase } from '../normalBillingVisibility.ts';
 import {assertDriverCashPaymentMutable} from '../driverCashGuard.ts';
 import type Database from 'better-sqlite3';
@@ -298,6 +299,7 @@ export function createInvoiceBatchTransaction(
         const snapshot = issuerSnapshot(row.issuer);
         insertIdentity.run(invoiceId, row.issuer.id, row.issuer.invoice_series, sequence, reference, JSON.stringify(snapshot));
         for (const item of row.items) insertItem.run(invoiceId, item.productName, item.name_ro, item.variant_label, item.unit, item.quantity, item.unitPrice, item.totalPrice, item.productOrder, item.externalProductId, item.externalProductId);
+        invoiceStockDelta(connection,invoiceId,[],invoiceStockRows(connection,invoiceId));
         applyAvailableCreditToNewInvoice(connection, invoiceId);
         created.push({ invoiceId, invoiceNumber: reference, totalAmount: row.totalAmount, issuerId: row.issuer.id, issuerSettings: snapshot });
         nextByIssuer.set(row.issuer.id, sequence + 1);
@@ -341,6 +343,7 @@ export function createInvoiceBatchTransaction(
       for (const item of items) {
         insertItem.run(invoiceId, item.productName, item.name_ro, item.variant_label, item.unit, item.quantity, item.unitPrice, item.totalPrice, item.productOrder, item.externalProductId, item.externalProductId);
       }
+      invoiceStockDelta(connection,invoiceId,[],invoiceStockRows(connection,invoiceId));
       created.push({ invoiceId, invoiceNumber, totalAmount });
       currentNumber += 1;
       if (!Number.isSafeInteger(currentNumber)) throw new Error('Contorul de facturi a depășit limita acceptată.');
@@ -788,6 +791,7 @@ export function updateInvoiceTransaction(
         insertItem.run(invoiceId, item.productName, item.name_ro, item.variant_label, item.unit, item.quantity, item.unitPrice, item.totalPrice, item.productOrder, item.externalProductId, item.externalProductId);
       }
     }
+    invoiceStockDelta(connection,invoiceId,previousItems,invoiceStockRows(connection,invoiceId));
     if (connection.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'billing_audit_events'").get()) {
       const hasIdentities = connection.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'invoice_identities'").get();
       const identity = hasIdentities
@@ -824,6 +828,7 @@ export function cancelInvoiceTransaction(connection: SqliteDatabase, invoiceIdIn
         throw new Error('Factura are credit aplicat și nu poate fi anulată.');
       }
     }
+    changeInvoiceStockState(connection,invoiceId);
     const identity = connection.prepare('SELECT issuer_id FROM invoice_identities WHERE invoice_id = ?').get(invoiceId) as { issuer_id: number } | undefined;
     if (!identity) throw new Error('Identitatea emitentului facturii lipsește.');
     connection.prepare(`
@@ -1020,6 +1025,8 @@ export function deleteInvoiceForTestingTransaction(connection: SqliteDatabase, i
 
     connection.prepare('UPDATE billing_audit_events SET invoice_id = NULL WHERE invoice_id = ?').run(invoiceId);
     connection.prepare('DELETE FROM invoice_import_batches WHERE invoice_id = ?').run(invoiceId);
+    if (invoice.status!=='cancelled') changeInvoiceStockState(connection,invoiceId);
+    connection.prepare('DELETE FROM pastry_invoice_stock WHERE invoice=?').run(invoiceId);
     connection.prepare('DELETE FROM invoice_items WHERE invoice_id = ?').run(invoiceId);
     connection.prepare('DELETE FROM invoice_identities WHERE invoice_id = ?').run(invoiceId);
     if (connection.prepare('DELETE FROM invoices WHERE id = ?').run(invoiceId).changes !== 1) throw new Error('Factura de test nu a putut fi ștearsă.');
@@ -1288,6 +1295,7 @@ function replaceCancelledInvoice(connection: SqliteDatabase, invoiceIdInput: num
       ORDER BY CASE WHEN product_order IS NULL THEN 1 ELSE 0 END, product_order, id
     `).run(replacementInvoiceId, cancelledInvoiceId);
     connection.prepare('INSERT INTO invoice_replacements (cancelled_invoice_id, replacement_invoice_id) VALUES (?, ?)').run(cancelledInvoiceId, replacementInvoiceId);
+    changeInvoiceStockState(connection,cancelledInvoiceId,replacementInvoiceId);
     applyAvailableCreditToNewInvoice(connection, replacementInvoiceId);
     if (connection.prepare('UPDATE billing_issuers SET next_invoice_number = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND next_invoice_number = ?').run(sequence + 1, issuer.id, sequence).changes !== 1) {
       throw new Error('Contorul emitentului a fost modificat concurent.');

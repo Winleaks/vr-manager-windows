@@ -6,6 +6,9 @@ import { handleTrustedIpc } from './trustedHandler';
 
 export function registerProductionHandlers() {
   handleTrustedIpc('get-pastry-report', (_,day:string) => readPastryReport(day));
+  handleTrustedIpc('edit-pastry-declaration', async (_,entry:import('../../src/shared/pastryDaily').EditRequest) => {
+    await createVrBakerClient().request('pastry.edit',{...entry},entry.request);
+  });
   handleTrustedIpc('post-pastry-stock', async (_,entry:StockEntry) => {
     await createVrBakerClient().request('pastry.post',{...entry},entry.request);
   });

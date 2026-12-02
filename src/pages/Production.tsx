@@ -1,3 +1,4 @@
+import {PastryEdit} from './PastryEdit';
 import {PastryDaily} from './PastryDaily';
 import { notify } from '../utils/feedback';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
@@ -17,6 +18,8 @@ export default function Production() {
   const [manualError, setManualError] = useState('');
   const [manualLoaded, setManualLoaded] = useState(false);
   const [isWriter, setIsWriter] = useState(false);
+  const [edit,setEdit]=useState<{initial:OfficeSnapshot['report'];product?:string;manual:number}|null>(null);
+  const canEdit=isWriter && snapshot?.online && !!snapshot.report.states && !reportError;
   const [saving, setSaving] = useState(false);
   const [productionDate, setProductionDate] = useState('');
   const request = useRef(0);
@@ -120,6 +123,7 @@ export default function Production() {
               onClick={() => { void read(); void loadData(); }}
               className="rounded-lg border border-slate-300 p-2.5 text-slate-600 hover:bg-slate-50"><RefreshCw size={16}/></button>
           </div>
+          <div className="flex flex-wrap gap-2">{canEdit&&snapshot&&<button className="rounded-lg border border-slate-300 px-3 py-2" onClick={()=>setEdit({initial:snapshot.report,manual:0})}>Adaugă produs omis</button>}
           {isWriter && <button type="button" disabled={!day || !manualLoaded}
             onClick={() => {
               setProductionDate(day);
@@ -129,7 +133,7 @@ export default function Production() {
             }}
             className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700 disabled:opacity-50">
             <Factory size={18}/> Înregistrează producție
-          </button>}
+          </button>}</div>
         </div>
         {snapshot && <p className="px-4 py-2 text-xs text-slate-500">
           {snapshot.online ? 'Actualizat' : 'Ultima situație sincronizată'} · {new Date(snapshot.updated).toLocaleString('ro-RO')}
@@ -143,16 +147,22 @@ export default function Production() {
                 <th key={heading} scope="col" className={index === 2 ? 'px-4 py-3 text-right' : 'px-4 py-3'}>{heading}</th>)}</tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {rows.map(row => <tr key={row.key} className="hover:bg-slate-50">
+              {rows.map(row => {
+                const history=snapshot?.report.edits?.filter(e=>e.product===row.pastryProduct)??[];
+                const last=history.at(-1);
+                return <tr key={row.key} className="hover:bg-slate-50">
                 <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-600">{day.split('-').reverse().join('.')}</td>
                 <th scope="row" className="px-4 py-3 font-semibold text-slate-800">{row.label}</th>
                 <td className="px-4 py-3 text-right font-semibold tabular-nums">{row.quantity.toLocaleString('ro-RO')}</td>
                 <td className="px-4 py-3 text-slate-600">{row.unit}</td>
-                <td className="max-w-xs break-words px-4 py-3 text-slate-600">{row.notes.join(' · ') || '—'}</td>
+                <td className="max-w-xs break-words px-4 py-3 text-slate-600">{[...row.notes,last?.reason].filter(Boolean).join(' · ') || '—'}</td>
                 <td className="px-4 py-3"><span className="inline-block rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800">
-                  {row.pastry && row.manual ? 'Patiserie și manual' : row.pastry ? 'Declarat de patiserie' : 'Înregistrat manual'}
-                </span></td>
-              </tr>)}
+                  {last ? (last.after===0?'Anulat':last.action==='add'?'Adăugat de birou':'Corectat') : row.pastry && row.manual ? 'Patiserie și manual' : row.pastry ? 'Declarat de patiserie' : 'Înregistrat manual'}
+                </span>{last&&<details className="mt-1 text-xs"><summary className="cursor-pointer">Modificări</summary>{history.map(h=><p className="my-2" key={h.id}>{new Date(h.at).toLocaleString('ro-RO')} · Birou VR Management · {h.before} → {h.after} · {h.reason}
+                  {h.fromDay!==h.toDay&&' · '+shiftDate(h.fromDay,-1).split('-').reverse().join('.')+' → '+shiftDate(h.toDay,-1).split('-').reverse().join('.')}
+                  {h.fromProduct!==h.toProduct&&' · '+[h.fromProduct,h.toProduct].map(id=>{const p=snapshot?.report.products.find(p=>p.id===id);return p?[p.name,p.variant].filter(Boolean).join(' '):id}).join(' → ')}</p>)}</details>}
+                  {canEdit&&snapshot&&row.pastryProduct&&!!snapshot.report.states?.[row.pastryProduct]?.qty&&<button className="ml-2 text-blue-700" onClick={()=>setEdit({initial:snapshot.report,product:row.pastryProduct,manual:row.quantity-(snapshot.report.states?.[row.pastryProduct!]?.qty??0)})}>Editează</button>}</td>
+              </tr>})}
               {!rows.length && <tr><td colSpan={6} className="p-8 text-center text-slate-500" role="status">
                 {reportError || manualError ? 'Date incomplete pentru ziua producției.' : snapshot && manualLoaded ?
                   'Nicio producție pentru această zi.' : 'Se încarcă producția…'}
@@ -162,6 +172,7 @@ export default function Production() {
         </div>
       </section>
       {snapshot && <PastryDaily key={snapshot.report.day} data={snapshot} error={reportError} read={read}/>}
+      {edit&&<PastryEdit {...edit} close={()=>setEdit(null)} refresh={read}/>}
       {isModalOpen && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <div role="dialog" aria-modal="true" aria-label="Înregistrare producție" className="bg-white rounded-xl shadow-xl w-full max-w-md max-h-full overflow-y-auto">

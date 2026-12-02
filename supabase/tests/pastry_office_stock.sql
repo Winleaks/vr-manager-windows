@@ -1,0 +1,71 @@
+-- Run inside the Baker pastry integration fixture after the inventory and office migrations.
+begin;
+do $$
+declare p uuid; d date; customer_order uuid:=gen_random_uuid(); tomorrow uuid:=gen_random_uuid();
+ worker uuid; token text:=gen_random_uuid()::text; op uuid:=gen_random_uuid(); body jsonb; report jsonb; value bigint;
+begin
+ select id into strict p from public.products limit 1;
+ select day into strict d from pastry.shift;
+ select id into strict worker from pastry.accounts where kind='worker' limit 1;
+ insert into pastry.sessions values(extensions.digest(token,'sha256'),worker,now()+interval '1 hour');
+ perform pastry.inventory_post(d,p,'recount',0,gen_random_uuid(),null,'Fixture','Inventar inițial',pastry.physical(p));
+ insert into pastry.lots(id,day,product_id,worker,initial_qty,qty) values(gen_random_uuid(),d,p,worker,100,100);
+ insert into public.orders(id,delivery_date,status) values(customer_order,d+4,'open');
+ insert into public.order_items(order_id,product_id,qty_ordered) values(customer_order,p,80);
+ assert (select balance=20 from pastry.inventory_balance where product=p);
+ assert pastry.physical(p)=100;
+ update public.order_items set qty_ordered=75 where order_id=customer_order;
+ assert (select balance=25 from pastry.inventory_balance where product=p);
+ update public.order_items set qty_ordered=80 where order_id=customer_order;
+ update public.orders set delivery_date=d where id=customer_order;
+ assert (select balance=20 from pastry.inventory_balance where product=p);
+ update public.order_items set qty_delivered=80 where order_id=customer_order;
+ update public.orders set status='delivered' where id=customer_order;
+ assert pastry.physical(p)=20;
+ update pastry.shift set day=d+1;
+ assert (select balance=20 from pastry.inventory_balance where product=p);
+ insert into public.orders(id,delivery_date,status) values(tomorrow,d+1,'open');
+ insert into public.order_items(order_id,product_id,qty_ordered) values(tomorrow,p,70);
+ assert (select balance=-50 from pastry.inventory_balance where product=p);
+ assert pastry.physical(p)=20;
+ select (item->>'remaining')::bigint into strict value from pastry.inventory_rows(d+1) where item->>'id'=p::text;
+ assert value=50, format('remaining %s',value);
+ perform public.pastry_count(token,d+1,p,18,op,20);
+ perform public.pastry_count(token,d+1,p,18,op,20);
+ assert (select count(*)=1 from pastry.shelf_counts where id=op and counted-expected=-2);
+ assert pastry.physical(p)=20;
+ update public.orders set status='cancelled' where id=tomorrow;
+ assert (select balance=20 from pastry.inventory_balance where product=p);
+ body:=jsonb_build_object('request',gen_random_uuid(),'action','edit','day',d,'product',p,'toDay',d,'toProduct',p,
+ 'qty',96,'reason','Patru bucăți declarate în plus','version',pastry.declaration_state(d,p)->>'version','targetVersion',pastry.declaration_state(d,p)->>'version');
+ perform public.pastry_office('edit',body,'Writer');
+ perform public.pastry_office('edit',body,'Writer');
+ assert pastry.physical(p)=16;
+ report:=public.pastry_office('report',jsonb_build_object('day',d),'Writer');
+ assert (report->'states'->p::text->>'qty')::int=96;
+ assert report->'edits'->0->>'reason'='Patru bucăți declarate în plus';
+ begin
+  perform public.pastry_office('edit',body||jsonb_build_object('request',gen_random_uuid()),'Writer');
+  raise exception 'missing concurrency check' using errcode='XX000';
+ exception when raise_exception then null;end;
+ body:=body||jsonb_build_object('request',gen_random_uuid(),'toDay',d+1,'version',pastry.declaration_state(d,p)->>'version',
+ 'targetVersion',pastry.declaration_state(d+1,p)->>'version');
+ perform public.pastry_office('edit',body,'Writer');
+ assert pastry.physical(p)=16;
+ assert (pastry.declaration_state(d,p)->>'qty')::int=0;
+ assert (pastry.declaration_state(d+1,p)->>'qty')::int=96;
+ perform pastry.inventory_post(d+1,p,'hold',2,op,null,'Fixture',null,null);
+ perform pastry.inventory_post(d+1,p,'accept',2,gen_random_uuid(),op,'Writer',null,null);
+ assert pastry.physical(p)=14;
+ body:=jsonb_build_object('kind','invoice_sale','request',gen_random_uuid(),'product',p,'qty',10);
+ perform public.pastry_office('post',body,'Writer');
+ perform public.pastry_office('post',body,'Writer');
+ assert pastry.physical(p)=4;
+ insert into public.orders(id,delivery_date,status) values(gen_random_uuid(),d+123,'open') returning id into tomorrow;
+ insert into public.order_items(order_id,product_id,qty_ordered) values(tomorrow,p,10);
+ assert (select balance=-6 from pastry.inventory_balance where product=p);
+ perform public.pastry_office('post',body||jsonb_build_object('request',gen_random_uuid(),'kind','stock_return','qty',3),'Writer');
+ assert pastry.physical(p)=7;
+ assert not has_function_privilege('anon','public.pastry_office(text,jsonb,text)','execute');
+end $$;
+rollback;

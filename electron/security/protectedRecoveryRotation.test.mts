@@ -1,3 +1,4 @@
+import {stagePastryStock,replayPastryStock} from '../protectedRegistry/pastryStock.ts';
 import { assertTransfersUnchanged } from '../protectedRegistry/transfer.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,7 +31,7 @@ function fixture() {
   const session = () => sessions.set(1, { webContentsId: 1, role: 'writer', lastActivity: Date.now(), vault, envelope, driveVersion: '1' });
   session();
   const kind = (name: string) => name.includes('Backups') ? 'backup' : name.endsWith('.pending') ? 'pending' : name.endsWith('.manifest') ? 'manifest' : 'vault';
-  const bindings = { assertTransfersUnchanged,
+  const bindings = { stagePastryStock,replayPastryStock,assertTransfersUnchanged,
     deferredEvents: new Set(),
     assertProtectedCloudSettled: () => undefined,
     protectedCloudAccountScope: () => 'a'.repeat(64),

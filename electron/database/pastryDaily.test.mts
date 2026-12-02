@@ -43,3 +43,13 @@ test('daily table reconciles corrected lots and mapped manual quantities by prod
   assert.deepEqual(mixed?.notes,['Schimb 1']);
   assert.deepEqual(productionRows('2026-12-03',report,[entry]),[]);
 });
+
+test('cele 759 din raportul pentru livrarea din 2 decembrie apar exclusiv la fabricația din 1 decembrie',()=>{
+  const lots=[120,267,70,135,84,72,11].map((qty,i)=>({id:String(i),product:String(i===6?2:i),name:'Produs '+(i===6?2:i),
+    qty,revision:0,time:'2026-12-02T00:10:00Z',worker:'Ana',variant:null}));
+  const report:PastryReport={day:'2026-12-02',activeDay:'2026-12-03',products:[],lots,journal:[],pending:[],totals:[]};
+  const rows=productionRows('2026-12-01',report,[]);
+  assert.equal(rows.length,6);
+  assert.equal(rows.reduce((n,r)=>n+r.quantity,0),759);
+  assert.equal(productionRows('2026-12-02',report,[]).length,0);
+});

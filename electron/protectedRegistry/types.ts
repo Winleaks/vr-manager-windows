@@ -26,6 +26,7 @@ export interface ProtectedInvoiceItem {
 }
 
 export interface ProtectedInvoice {
+  pastryPosted?:Record<string,number>;
   transfer?: import('./transfer.ts').ProtectedTransfer;
   issuerChangeRequest?: import('../../src/shared/invoiceIssuerChange.ts').InvoiceIssuerChangeInput<string>;
   id: string;
@@ -151,6 +152,7 @@ export interface ProtectedAuditEvent {
 }
 
 export interface ProtectedRegistryVault {
+  pastryMovements?:Array<{request:string;product:string;delta:number}>;
   version: typeof PROTECTED_REGISTRY_VERSION;
   revision: number;
   createdAt: string;

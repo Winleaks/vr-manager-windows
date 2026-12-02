@@ -1,7 +1,11 @@
 export interface PastryProduct {id:string;name:string;variant:string|null;shelf:number|null;localStock?:number|null;stockUnit:string;unit?:string}
 export interface PastryLot {id:string;product:string;name:string;variant:string|null;qty:number;worker:string;time:string;revision:number}
 export interface PastryEvent {id:string;product:string;kind:string;qty:number;delta:number;actor:string;note:string|null;ref:string|null;at:string}
-export interface PastryReport {day:string;activeDay:string;products:PastryProduct[];lots:PastryLot[];journal:PastryEvent[];pending:PastryEvent[];totals:{product:string;opening:number;closing:number}[]}
+export interface DeclarationState {qty:number; version:string}
+export interface OfficeEdit {id:string;day:string;product:string;before:number;after:number;reason:string;action:'add'|'edit'|'cancel';fromDay:string;toDay:string;fromProduct:string;toProduct:string;at:string}
+export interface EditRequest {request:string;action:OfficeEdit['action'];day:string;product:string;toDay:string;toProduct:string;qty:number;reason:string;version:string;targetVersion:string}
+export interface ShelfCount {id:string;product:string;counted:number;expected:number|null;actor:string;at:string}
+export interface PastryReport {provisional?:string[];aliases?:Record<string,string>;physical?:Record<string,number>;edits?:OfficeEdit[];states?:Record<string,DeclarationState>;counts?:ShelfCount[];day:string;activeDay:string;products:PastryProduct[];lots:PastryLot[];journal:PastryEvent[];pending:PastryEvent[];totals:{product:string;opening:number;closing:number}[]}
 export interface OfficeSnapshot {report:PastryReport;updated:string;online:boolean;writer:boolean;syncIssue?:string}
 export interface StockEntry {day:string;product:string;kind:string;qty:number;request:string;ref?:string;note?:string;expected?:number}
 const buns:Record<string,string>={'34741e4d-227b-4f5a-9fb2-78f99bf1a069':'Chifle fără mac 6x85g','3ecb8e08-8f69-4888-8d86-d3b9eb750f34':'Chifle cu mac 6x85g'};
@@ -46,6 +50,7 @@ interface ProductionRow {
   notes: string[];
   pastry: boolean;
   manual: boolean;
+  pastryProduct?:string;
 }
 
 export function productionRows(day: string, report: PastryReport | undefined, manual: ManualProduction[]) {
@@ -54,7 +59,7 @@ export function productionRows(day: string, report: PastryReport | undefined, ma
     const key = JSON.stringify([id, unit.trim().toLowerCase()]);
     const row = rows.get(key) ?? { key, label, unit, quantity: 0, notes: [] as string[], pastry: false, manual: false };
     row.quantity += qty;
-    if (pastry) row.pastry = true;
+    if (pastry) { row.pastry = true; (row as ProductionRow).pastryProduct = id.slice('catalog:'.length); }
     else row.manual = true;
     if (note?.trim() && !row.notes.includes(note.trim())) row.notes.push(note.trim());
     rows.set(key, row);
@@ -63,7 +68,7 @@ export function productionRows(day: string, report: PastryReport | undefined, ma
   if (report && shiftDate(report.day, -1) === day) {
     const units = new Map(report.products.map(product => [product.id, product.stockUnit]));
     for (const group of dailyProductTotals(report.lots)) {
-      if (group.qty > 0) add('catalog:' + group.product, group.label, units.get(group.product) || 'buc', group.qty, true);
+      if (group.qty > 0 || report.edits?.some(edit => edit.product===group.product)) add('catalog:' + group.product, group.label, units.get(group.product) || 'buc', group.qty, true);
     }
   }
   for (const entry of manual) {

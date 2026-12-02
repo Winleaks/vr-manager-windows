@@ -229,6 +229,10 @@ const actions: Record<string, ActionDefinition> = {
     methods:new Set(["POST"]),scope:"billing:write",mutates:false,
     handler: (payload,{credential}) => officePastry("report",payload,credential),
   },
+  "pastry.edit": {
+    methods:new Set(["POST"]),scope:"billing:write",mutates:true,
+    handler: (payload,{credential}) => officePastry("edit",payload,credential),
+  },
   "pastry.post": {
     methods:new Set(["POST"]),scope:"billing:write",mutates:true,
     handler: (payload,{credential}) => officePastry("post",payload,credential),
