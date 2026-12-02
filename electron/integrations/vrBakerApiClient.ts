@@ -290,7 +290,8 @@ export class VrBakerApiClient {
             'X-Request-ID': randomUUID(),
             ...(idempotencyKey ? {'Idempotency-Key': idempotencyKey} : {}),
           },
-          body: JSON.stringify({ action, ...payload }),
+          // The envelope reserves "action" for routing. The pastry RPC also names its command "action".
+          body: JSON.stringify(action==='pastry.edit' ? {action, declaration:payload} : {...payload,action}),
           signal: controller.signal,
         });
         const raw = await response.text();

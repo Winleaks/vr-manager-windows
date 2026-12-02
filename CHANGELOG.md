@@ -1,3 +1,7 @@
+## 0.1.155 — 2 decembrie 2026
+
+Înregistrează producția dintr-un singur formular pentru patiserie și produse cu rețetă. Adăugările și corecțiile de patiserie păstrează motivul și actualizează totalul zilnic.
+
 ## 0.1.154 — 2 decembrie 2026
 
 Producția este afișată după data fabricației. Biroul poate corecta declarații cu motiv. Comenzile, vânzările și retururile actualizează stocul de patiserie, iar numărătorile fizice se compară cu situația calculată.

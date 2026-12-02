@@ -126,3 +126,15 @@ test('rate limits expose bounded retry-after without immediately flooding the AP
  await assert.rejects(client.request('driver.cash.status'),(e:any)=>e.retryable===true&&e.retryAfterMs===60000);
  assert.equal(calls,1);
 });
+
+test('routes every pastry declaration through the Writer action and retains its business command',async()=>{
+  for(const operation of ['add','edit','cancel']){
+    const declaration={action:operation,qty:70,reason:'Verificare',request:'fixture-id'};
+    const client=new VrBakerApiClient(TOKEN,{fetchImpl:async(_url,init)=>{
+      assert.deepEqual(JSON.parse(String(init?.body)),{action:'pastry.edit',declaration});
+      assert.equal(new Headers(init?.headers).get('Idempotency-Key'),declaration.request);
+      return Response.json({success:true,data:{ok:true}});
+    }});
+    await client.request('pastry.edit',declaration,declaration.request);
+  }
+});

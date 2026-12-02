@@ -1,15 +1,15 @@
 import {NumericInput} from '../components/NumericInput';
 import {useEffect,useRef,useState} from 'react';
 import {api} from '../shared/api';
-import {pastryName,shiftDate,type EditRequest,type PastryReport} from '../shared/pastryDaily';
+import {pastryName,shiftDate,type PastryReport} from '../shared/pastryDaily';
 
-export function PastryEdit({initial,product,manual,close,refresh}:{initial:PastryReport;product?:string;manual:number;close:()=>void;refresh:()=>Promise<void>}) {
+export function PastryEdit({initial,product,manual,close,refresh}:{initial:PastryReport;product:string;manual:number;close:()=>void;refresh:()=>Promise<void>}) {
   const [source,setSource]=useState(initial);
   const [target,setTarget]=useState<PastryReport|null>(initial);
-  const [action,setAction]=useState<EditRequest['action']>(product?'edit':'add');
-  const [id,setId]=useState(product??'');
+  const [action,setAction]=useState<'edit'|'cancel'>('edit');
+  const [id,setId]=useState(product);
   const [day,setDay]=useState(shiftDate(initial.day,-1));
-  const [qty,setQty]=useState(product?String(initial.states?.[product]?.qty??0):'');
+  const [qty,setQty]=useState(String(initial.states?.[product]?.qty??0));
   const [reason,setReason]=useState('');
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
@@ -27,8 +27,8 @@ export function PastryEdit({initial,product,manual,close,refresh}:{initial:Pastr
     }).catch(()=>{if(valid)setError('Destinația nu a putut fi verificată.')});
     return ()=>{valid=false};
   },[day,source,reload]);
-  const fromId=product||id, from=source.states?.[fromId], to=target?.states?.[id];
-  const moved=product && (product!==id || initial.day!==target?.day);
+  const fromId=product, from=source.states?.[fromId], to=target?.states?.[id];
+  const moved=product!==id || initial.day!==target?.day;
   async function save(){
     if(!target||!from||!to||busy||!reason.trim())return;
     const body={action,day:source.day,product:fromId,toDay:target.day,toProduct:id,
@@ -57,14 +57,14 @@ export function PastryEdit({initial,product,manual,close,refresh}:{initial:Pastr
   const field='w-full rounded-lg border border-slate-300 p-2';
   return <dialog ref={dialog} onCancel={e=>{e.preventDefault();if(!busy)close()}} className="fixed inset-0 m-auto w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl backdrop:bg-slate-900/50">
     <form onSubmit={e=>{e.preventDefault();void save()}} className="space-y-3">
-      <h2 className="text-xl font-bold">{product?'Editează declarația':'Adaugă produs omis'}</h2>
+      <h2 className="text-xl font-bold">Editează declarația</h2>
       {product&&<p>Patiserie: {from?.qty} buc.{manual>0&&' · Înregistrat manual: '+manual}</p>}
       <fieldset disabled={busy} className="space-y-3">
         <label className="block">Produs și variantă<select className={field} required value={id} disabled={action==='cancel'} onChange={e=>setId(e.target.value)}>
           <option value="">Alege produsul</option>{source.products.map(p=><option key={p.id} value={p.id}>{pastryName(p)}</option>)}</select></label>
         {product&&<label className="block">Ziua producției<input className={field} required type="date" max={shiftDate(initial.activeDay,-1)} disabled={action==='cancel'} value={day} onChange={e=>setDay(e.target.value)}/></label>}
-        {action!=='cancel'&&<label className="block">{product?'Total corectat':'Cantitate de adăugat'}<NumericInput className={field} required integer min={1} value={qty} onValueChange={setQty}/></label>}
-        {(action==='add'||moved)&&to&&qty&&<p>Total la destinație: {to.qty+Number(qty)} buc.</p>}
+        {action!=='cancel'&&<label className="block">Total corectat<NumericInput className={field} required integer min={1} value={qty} onValueChange={setQty}/></label>}
+        {moved&&to&&qty&&<p>Total la destinație: {to.qty+Number(qty)} buc.</p>}
         <label className="block">Motivul modificării<textarea className={field} required maxLength={500} value={reason} onChange={e=>setReason(e.target.value)}/></label>
         {product&&<label className="flex items-center gap-2"><input type="checkbox" checked={action==='cancel'} onChange={e=>{setAction(e.target.checked?'cancel':'edit');setDay(shiftDate(initial.day,-1));setId(product)}}/> Anulează declarația</label>}
       </fieldset>

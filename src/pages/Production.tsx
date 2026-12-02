@@ -1,10 +1,11 @@
+import {registerPastryProduction} from './registerPastryProduction';
 import {PastryEdit} from './PastryEdit';
 import {PastryDaily} from './PastryDaily';
 import { notify } from '../utils/feedback';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../shared/api';
 import { Plus, RefreshCw, Factory } from 'lucide-react';
-import { productionRows, shiftDate, type ManualProduction, type OfficeSnapshot } from '../shared/pastryDaily';
+import { pastryName, productionRows, shiftDate, type ManualProduction, type OfficeSnapshot } from '../shared/pastryDaily';
 import { NumericInput } from '../components/NumericInput';
 
 export default function Production() {
@@ -18,7 +19,7 @@ export default function Production() {
   const [manualError, setManualError] = useState('');
   const [manualLoaded, setManualLoaded] = useState(false);
   const [isWriter, setIsWriter] = useState(false);
-  const [edit,setEdit]=useState<{initial:OfficeSnapshot['report'];product?:string;manual:number}|null>(null);
+  const [edit,setEdit]=useState<{initial:OfficeSnapshot['report'];product:string;manual:number}|null>(null);
   const canEdit=isWriter && snapshot?.online && !!snapshot.report.states && !reportError;
   const [saving, setSaving] = useState(false);
   const [productionDate, setProductionDate] = useState('');
@@ -59,6 +60,16 @@ export default function Production() {
   const [notes, setNotes] = useState('');
   const [items, setItems] = useState([{ finished_product_id: '', quantity_produced: '1' }]);
 
+  const pastryOptions=new Map((snapshot?.report.products??[]).map(p=>[p.id,pastryName(p)]));
+  const localOptions=finishedProducts.filter(fp=>{
+    const pastryId=fp.pastry_product_id || snapshot?.report.aliases?.[fp.external_product_id] || (pastryOptions.has(fp.external_product_id)?fp.external_product_id:null);
+    if(!pastryId)return true;
+    if(!pastryOptions.has(pastryId))pastryOptions.set(pastryId,fp.name_ro||fp.name);
+    return false;
+  });
+  const hasPastry=items.some(item=>item.finished_product_id.startsWith('pastry:'));
+  const [saveError,setSaveError]=useState('');
+
   useEffect(() => {
     void loadData();
     void api.system.getDeviceRole().then(device => setIsWriter(device.role === 'writer')).catch(() => setIsWriter(false));
@@ -85,26 +96,33 @@ export default function Production() {
     }
 
     if (saving) return;
+    if(validItems.some(i=>!Number.isFinite(Number(i.quantity_produced))||Number(i.quantity_produced)<=0||
+      (i.finished_product_id.startsWith('pastry:')&&!Number.isSafeInteger(Number(i.quantity_produced))))){
+      setSaveError('Introdu cantități pozitive. Pentru patiserie folosește bucăți întregi.');return;
+    }
+    if(hasPastry&&!notes.trim()){setSaveError('Completează motivul înregistrării.');return}
+    setSaveError('');
     setSaving(true);
     let saved = 0;
     try {
       for (const item of validItems) {
-        await api.productions.add(
-          parseInt(item.finished_product_id),
-          parseFloat(item.quantity_produced.toString()),
-          productionDate,
-          notes
-        );
+        const qty=Number(item.quantity_produced);
+        if(item.finished_product_id.startsWith('pastry:')){
+          await registerPastryProduction(item.finished_product_id.slice(7),productionDate,qty,notes.trim());
+        }else{
+          await api.productions.add(Number(item.finished_product_id),qty,productionDate,notes.trim());
+        }
         saved++;
       }
       setIsModalOpen(false);
       if (day !== productionDate) selectDay(productionDate);
-      notify("Producție înregistrată cu succes! Materiile prime au fost scăzute automat.");
+      notify("Producția a fost înregistrată.");
     } catch (err: any) {
-      notify(`Eroare: ${err.message || "A apărut o problemă la înregistrare."}`);
+      const message=String(err.message || 'Producția nu a putut fi înregistrată.').replace(/^Error invoking remote method '[^']+': (?:Error: )?/,'');
+      setSaveError((saved ? 'Produsele deja salvate au fost scoase din formular. ' : '')+message);
       if (saved) setItems(validItems.slice(saved));
     } finally {
-      await loadData();
+      await Promise.all([loadData(),read()]);
       setSaving(false);
     }
   };
@@ -123,17 +141,16 @@ export default function Production() {
               onClick={() => { void read(); void loadData(); }}
               className="rounded-lg border border-slate-300 p-2.5 text-slate-600 hover:bg-slate-50"><RefreshCw size={16}/></button>
           </div>
-          <div className="flex flex-wrap gap-2">{canEdit&&snapshot&&<button className="rounded-lg border border-slate-300 px-3 py-2" onClick={()=>setEdit({initial:snapshot.report,manual:0})}>Adaugă produs omis</button>}
           {isWriter && <button type="button" disabled={!day || !manualLoaded}
             onClick={() => {
               setProductionDate(day);
-              setNotes('');
+              setNotes('');setSaveError('');
               setItems([{ finished_product_id: '', quantity_produced: '1' }]);
               setIsModalOpen(true);
             }}
             className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700 disabled:opacity-50">
             <Factory size={18}/> Înregistrează producție
-          </button>}</div>
+          </button>}
         </div>
         {snapshot && <p className="px-4 py-2 text-xs text-slate-500">
           {snapshot.online ? 'Actualizat' : 'Ultima situație sincronizată'} · {new Date(snapshot.updated).toLocaleString('ro-RO')}
@@ -161,7 +178,7 @@ export default function Production() {
                 </span>{last&&<details className="mt-1 text-xs"><summary className="cursor-pointer">Modificări</summary>{history.map(h=><p className="my-2" key={h.id}>{new Date(h.at).toLocaleString('ro-RO')} · Birou VR Management · {h.before} → {h.after} · {h.reason}
                   {h.fromDay!==h.toDay&&' · '+shiftDate(h.fromDay,-1).split('-').reverse().join('.')+' → '+shiftDate(h.toDay,-1).split('-').reverse().join('.')}
                   {h.fromProduct!==h.toProduct&&' · '+[h.fromProduct,h.toProduct].map(id=>{const p=snapshot?.report.products.find(p=>p.id===id);return p?[p.name,p.variant].filter(Boolean).join(' '):id}).join(' → ')}</p>)}</details>}
-                  {canEdit&&snapshot&&row.pastryProduct&&!!snapshot.report.states?.[row.pastryProduct]?.qty&&<button className="ml-2 text-blue-700" onClick={()=>setEdit({initial:snapshot.report,product:row.pastryProduct,manual:row.quantity-(snapshot.report.states?.[row.pastryProduct!]?.qty??0)})}>Editează</button>}</td>
+                  {canEdit&&snapshot&&row.pastryProduct&&!!snapshot.report.states?.[row.pastryProduct]?.qty&&<button className="ml-2 text-blue-700" onClick={()=>setEdit({initial:snapshot.report,product:row.pastryProduct!,manual:row.quantity-(snapshot.report.states?.[row.pastryProduct!]?.qty??0)})}>Editează</button>}</td>
               </tr>})}
               {!rows.length && <tr><td colSpan={6} className="p-8 text-center text-slate-500" role="status">
                 {reportError || manualError ? 'Date incomplete pentru ziua producției.' : snapshot && manualLoaded ?
@@ -182,7 +199,7 @@ export default function Production() {
                 &times;
               </button>
             </div>
-            <form onSubmit={handleSave} className="p-6 space-y-4">
+            <form onSubmit={handleSave} className="p-6 space-y-4"><fieldset disabled={saving} className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Data Producției</label>
                 <input
@@ -218,14 +235,15 @@ export default function Production() {
                         className="w-full border border-slate-300 rounded-lg p-2 focus:ring-2 focus:ring-blue-500 outline-none bg-white text-sm"
                       >
                         <option value="">-- Produs --</option>
-                        {finishedProducts.map(fp => (
+                        {Array.from(pastryOptions,([id,label])=><option key={id} value={'pastry:'+id}>{label} (buc.)</option>)}
+                        {localOptions.map(fp => (
                           <option key={fp.id} value={fp.id}>{fp.name} (UM: {fp.production_unit})</option>
                         ))}
                       </select>
                     </div>
                     <div className="w-24">
                       <NumericInput
-                        decimalScale={2} required placeholder="Cant"
+                        integer={item.finished_product_id.startsWith('pastry:')} decimalScale={2} required placeholder="Cant"
                         value={item.quantity_produced}
                         onValueChange={quantity => {
                           const newItems = [...items];
@@ -252,12 +270,13 @@ export default function Production() {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Note (Opțional, de ex. "Șarja 1 - Schimb de zi")</label>
+                <label className="block text-sm font-medium text-slate-700 mb-1">{hasPastry?'Motivul înregistrării':'Note (opțional)'}</label>
                 <textarea
-                  value={notes} onChange={e => setNotes(e.target.value)}
+                  required={hasPastry} maxLength={hasPastry?500:undefined} aria-label={hasPastry?'Motivul înregistrării':'Note'} value={notes} onChange={e => setNotes(e.target.value)}
                   className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 outline-none h-20"
                 />
               </div>
+              {saveError&&<p role="alert" className="text-red-700">{saveError}</p>}
               <div className="pt-4 border-t border-slate-100 flex justify-end gap-3">
                 <button type="button" disabled={saving} onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg font-medium transition-colors">
                   Anulează
@@ -266,6 +285,7 @@ export default function Production() {
                   Înregistrează
                 </button>
               </div>
+              </fieldset>
             </form>
           </div>
         </div>

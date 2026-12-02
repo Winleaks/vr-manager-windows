@@ -6,10 +6,11 @@ import { productDisplayName } from '../productDisplayName';
 export const finishedProductRepo = {
   getAll: () => {
     const rows = db.prepare(`
-      SELECT fp.*, COALESCE(c.name, fp.source_category) as category_name,
+      SELECT fp.*, pm.product AS pastry_product_id, COALESCE(c.name, fp.source_category) as category_name,
              cp.name AS catalog_name, cp.name_ro AS catalog_name_ro, cp.variant_label,
              COALESCE(cp.display_order, fp.display_order) AS effective_display_order
       FROM finished_products fp
+      LEFT JOIN pastry_local_stock_map pm ON pm.id=fp.id
       LEFT JOIN categories c ON fp.category_id = c.id
       LEFT JOIN cloud_products cp ON cp.supabase_product_id = fp.external_product_id
       WHERE fp.is_active = 1

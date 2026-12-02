@@ -231,7 +231,12 @@ const actions: Record<string, ActionDefinition> = {
   },
   "pastry.edit": {
     methods:new Set(["POST"]),scope:"billing:write",mutates:true,
-    handler: (payload,{credential}) => officePastry("edit",payload,credential),
+    handler: (payload,{credential}) => {
+      const declaration=payload.declaration;
+      if(!declaration || typeof declaration!=="object" || Array.isArray(declaration))
+        throw new ExternalApiRequestError(400,"invalid_declaration","Declarația de producție este incompletă.");
+      return officePastry("edit",declaration as Record<string,unknown>,credential);
+    },
   },
   "pastry.post": {
     methods:new Set(["POST"]),scope:"billing:write",mutates:true,

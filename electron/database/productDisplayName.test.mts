@@ -18,6 +18,7 @@ test('real catalog and production queries retain variants and legacy names witho
   const db = new Database(':memory:');
   try {
     db.exec(`CREATE TABLE finished_products (id INTEGER PRIMARY KEY, name TEXT, name_ro TEXT, source_category TEXT, category_id INTEGER, external_product_id TEXT, display_order INTEGER, is_active INTEGER, current_stock REAL, production_unit TEXT);
+      CREATE VIEW pastry_local_stock_map AS SELECT 1 AS id, 'pastry-variant' AS product;
       CREATE TABLE categories (id INTEGER, name TEXT);
       CREATE TABLE cloud_products (supabase_product_id TEXT, name TEXT, name_ro TEXT, variant_label TEXT, display_order INTEGER);
       CREATE TABLE productions (id INTEGER, finished_product_id INTEGER, production_date TEXT, created_at TEXT);
@@ -38,6 +39,7 @@ test('real catalog and production queries retain variants and legacy names witho
     };
     const catalog = load('finishedProductRepo');
     assert.deepEqual(Array.from(catalog.getAll(), (row: any) => row.name), ['Bread - Packed', 'Bread - Unpacked', 'Legacy']);
+    assert.equal(catalog.getAll()[0].pastry_product_id,'pastry-variant');
     assert.equal(catalog.getById(1).variant_label, 'Packed');
     assert.equal(catalog.getById(2).name, 'Bread - Unpacked');
     assert.equal(catalog.getById(3).name, 'Legacy');
