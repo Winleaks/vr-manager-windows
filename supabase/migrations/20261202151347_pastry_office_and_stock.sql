@@ -44,12 +44,14 @@ revoke all on function pastry.start_tracking(uuid,date),pastry.start_for_lot() f
 
 -- Seed the previously dispatched orders without posting their sales again.
 insert into pastry.dispatched_before_cutover select id from public.orders
- where delivery_date<(select first_day from pastry.order_cutover) or status='delivered';
+ where delivery_date<(select first_day from pastry.order_cutover);
 insert into pastry.order_balances
  select h.id,c.production_id,sum(case when h.status='delivered' then coalesce(i.qty_delivered,i.qty_ordered) else i.qty_ordered end)
- from pastry.dispatched_before_cutover old join public.orders h on h.id=old.order_id join public.order_items i on i.order_id=h.id
+ from public.orders h join public.order_items i on i.order_id=h.id
  join private.production_demand_catalog c on c.sku_id=i.product_id join pastry.inventory_start s on s.product=c.production_id
- where h.status<>'cancelled' group by h.id,c.production_id;
+ where h.status<>'cancelled' and (exists(select from pastry.dispatched_before_cutover old where old.order_id=h.id)
+   or (h.status='delivered' and not exists(select from pastry.provisional_opening po where po.product=c.production_id)))
+ group by h.id,c.production_id;
 
 -- Track the amount already taken for each order and canonical production variant.
 create function pastry.sync_order(o uuid) returns void language plpgsql security definer set search_path='' as $$

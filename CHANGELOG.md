@@ -1,3 +1,7 @@
+## 0.1.154 — 2 decembrie 2026
+
+Producția este afișată după data fabricației. Biroul poate corecta declarații cu motiv. Comenzile, vânzările și retururile actualizează stocul de patiserie, iar numărătorile fizice se compară cu situația calculată.
+
 ### VR - Hub Management v0.1.153
 
 - Daily Cash transmite revizia încasării afișate la ștergerea unei încasări de șofer.
