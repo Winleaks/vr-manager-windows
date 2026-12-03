@@ -12,6 +12,8 @@ export interface PublicUpdateInfo {
   releaseName: string | null;
   releaseNotes: string | null;
   releaseDate: string | null;
+  downloadBytes?: number;
+  kind?: 'components' | 'installer';
 }
 
 export interface PublicUpdateState {
@@ -45,6 +47,8 @@ export function sanitizeUpdateInfo(value: unknown): PublicUpdateInfo | null {
     releaseName: optionalString(input.releaseName),
     releaseNotes: releaseNotesToText(input.releaseNotes),
     releaseDate: optionalString(input.releaseDate),
+    ...(typeof input.downloadBytes === 'number' && Number.isSafeInteger(input.downloadBytes) && input.downloadBytes >= 0 ? { downloadBytes: input.downloadBytes } : {}),
+    ...(input.kind === 'components' || input.kind === 'installer' ? { kind: input.kind } : {}),
   };
 }
 

@@ -1,3 +1,4 @@
+import { componentRuntime } from '../updater/componentRuntime';
 import {invalidateProtectedPublicationReceipts} from '../protectedRegistry/service';
 import {startDriverCashSync} from '../integrations/driverCashNotifications';
 import { dialog, BrowserWindow, shell, app } from 'electron';
@@ -37,8 +38,9 @@ async function createAndSaveCloudSnapshot(isAutomatic = false) {
 export function registerSystemHandlers() {
   handleTrustedIpc('system:documentSyncStatus', () => getDocumentSyncStatus());
   handleTrustedIpc('system:retryDocumentSync', () => retryPendingDocuments());
+  handleTrustedIpc('system:rendererReady', () => componentRuntime?.healthy());
   handleTrustedIpc('system:getAppVersion', () => {
-    return app.getVersion();
+    return componentRuntime?.version ?? app.getVersion();
   });
 
   handleTrustedIpc('save-file', async (event, options: { buffer: Uint8Array, defaultPath: string, filters: any[] }) => {

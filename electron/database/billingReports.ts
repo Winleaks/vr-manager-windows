@@ -1,3 +1,4 @@
+import type { CustomerDebtReport, DebtInvoice } from '../../src/shared/customerDebt.ts';
 import type { SalesIssuer, SalesDayBook, SalesDayBookRow } from '../../src/shared/salesDayBook.ts';
 import type Database from 'better-sqlite3';
 import { requireIsoDate, requirePositiveInteger } from './businessValidation.ts';
@@ -11,12 +12,39 @@ export function reportPeriod(from: string, to: string) {
 }
 const cents = (value: number) => Math.round(value * 100);
 
-export function salesDayBook(db: Database.Database, code: SalesIssuer, from: string, to: string): SalesDayBook {
+function exportIssuer(db: Database.Database, code: SalesIssuer) {
   if (code !== 'goodness' && code !== 'vatra') throw new Error('Selectează un emitent valid.');
-  const { start, end } = reportPeriod(from, to);
   const issuer = db.prepare('SELECT id, legal_name FROM billing_issuers WHERE code = ?').get(code) as
     { id: number; legal_name: string } | undefined;
   if (!issuer) throw new Error('Emitentul nu există.');
+  return issuer;
+}
+
+export function customerDebtReport(db: Database.Database, code: SalesIssuer, from: string, to: string): CustomerDebtReport {
+  const { start, end } = reportPeriod(from, to);
+  const issuer = exportIssuer(db, code);
+  const documents = db.prepare(`SELECT i.id, c.id AS companyId, c.name AS customer, s.name AS store,
+      ii.reference, i.invoice_date AS issued, i.due_date AS due, i.total_amount AS gross
+    FROM invoices i JOIN invoice_identities ii ON ii.invoice_id = i.id
+    JOIN stores s ON s.id = i.store_id JOIN companies c ON c.id = s.company_id
+    WHERE ii.issuer_id = ? AND i.invoice_date BETWEEN ? AND ? AND i.status != 'cancelled'
+    ORDER BY c.name COLLATE NOCASE, c.id, i.invoice_date, ii.reference`).all(issuer.id, start, end) as
+    (Omit<DebtInvoice, 'outstanding'> & { id: number })[];
+  const balances = getInvoiceFinancialsBatch(db, documents.map(doc => doc.id));
+  const invoices: DebtInvoice[] = [];
+  for (const { id, ...document } of documents) {
+    const { outstanding } = balances.get(id)!;
+    if (cents(outstanding) > 0) invoices.push({ ...document, outstanding });
+  }
+  const balanceDate = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+  return { issuerName: issuer.legal_name, from: start, to: end, balanceDate, invoices };
+}
+
+export function salesDayBook(db: Database.Database, code: SalesIssuer, from: string, to: string): SalesDayBook {
+  const { start, end } = reportPeriod(from, to);
+  const issuer = exportIssuer(db, code);
   const rows = db.prepare(`SELECT ii.reference AS reference, c.name AS customer, i.invoice_date AS issued,
       i.due_date AS due, i.total_amount AS gross, COALESCE(i.vat_amount, 0) AS vat,
       COALESCE(i.vat_net_amount, i.total_amount) AS net

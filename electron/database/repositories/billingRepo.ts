@@ -9,7 +9,7 @@ function assertVisible(table: 'companies' | 'stores' | 'clients' | 'invoices' | 
 }
 import type { InvoiceIssuerChangeInput, InvoiceIssuerChangeOptions } from '../../../src/shared/invoiceIssuerChange.ts';
 import type { SalesIssuer } from '../../../src/shared/salesDayBook.ts';
-import { salesDayBook, outstandingReport, paymentReport, statementReport, weeklyBillingStats } from '../billingReports.ts';
+import { customerDebtReport, salesDayBook, outstandingReport, paymentReport, statementReport, weeklyBillingStats } from '../billingReports.ts';
 import {
   createInvoiceBatchTransaction,
   changeInvoiceIssuerTransaction,
@@ -72,6 +72,10 @@ export function setAppSetting(key: string, value: string) {
 
 export function deleteAppSetting(key: string) {
   db.prepare('DELETE FROM app_settings WHERE key = ?').run(key);
+}
+
+export function getCustomerDebt(code: SalesIssuer, from: string, to: string) {
+  return db.transaction(() => customerDebtReport(normalRead(), code, from, to))();
 }
 
 export function getSalesDayBook(code: SalesIssuer, from: string, to: string) {

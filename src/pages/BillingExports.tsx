@@ -3,7 +3,11 @@ import { api } from '../shared/api';
 import type { SalesIssuer } from '../shared/salesDayBook';
 import { salesDayBookWorkbook } from '../utils/salesDayBookWorkbook';
 
+import { customerDebtWorkbook } from '../utils/customerDebtWorkbook';
+
 export function BillingExports() {
+  const [kind, setKind] = useState('sales');
+  const isDebt = kind === 'debt';
   const [issuer, setIssuer] = useState<SalesIssuer | ''>('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -16,14 +20,25 @@ export function BillingExports() {
     setBusy(true);
     setMessage('');
     try {
-      const report = await api.billing.getSalesDayBook(issuer, from, to);
-      if (!report.rows.length) {
-        setMessage('Nu există documente pentru firma și perioada selectate.');
-        return;
+      let buffer: Uint8Array;
+      if (isDebt) {
+        const report = await api.billing.getCustomerDebt(issuer, from, to);
+        if (!report.invoices.length) {
+          setMessage('Nu există facturi cu rest de plată pentru firma și perioada selectate.');
+          return;
+        }
+        buffer = await customerDebtWorkbook(report);
+      } else {
+        const report = await api.billing.getSalesDayBook(issuer, from, to);
+        if (!report.rows.length) {
+          setMessage('Nu există documente pentru firma și perioada selectate.');
+          return;
+        }
+        buffer = await salesDayBookWorkbook(report);
       }
       const result = await api.system.saveFile({
-        buffer: await salesDayBookWorkbook(report),
-        defaultPath: `Sales_Day_Book_${issuer}_${from}_${to}.xlsx`,
+        buffer,
+        defaultPath: `${isDebt ? 'Clienti_cu_debit' : 'Sales_Day_Book'}_${issuer}_${from}_${to}.xlsx`,
         filters: [{ name: 'Excel', extensions: ['xlsx'] }],
       });
       if (result.success) setMessage(`Fișier salvat în ${result.filePath}`);
@@ -39,8 +54,15 @@ export function BillingExports() {
   return <div className="p-8">
     <h1 className="text-3xl font-bold text-slate-900">Exporturi</h1>
     <form onSubmit={save} onChange={() => setMessage('')} className="mt-6 max-w-3xl rounded-xl border border-slate-200 bg-white p-6">
-      <h2 className="text-xl font-bold">Export pentru contabilitate</h2>
-      <p className="mt-1 text-sm text-slate-600">Facturi și Credit Notes din registrul normal, după data emiterii.</p>
+      <label className="block font-semibold">Tip de export
+        <select className={field} disabled={busy} value={kind} onChange={e => setKind(e.target.value)}>
+          <option value="sales">Export pentru contabilitate</option>
+          <option value="debt">Clienți cu debit</option>
+        </select>
+      </label>
+      <p className="mt-1 text-sm text-slate-600">{isDebt
+        ? 'Facturi din registrul normal emise în perioada aleasă, cu suma rămasă de achitat astăzi.'
+        : 'Facturi și Credit Notes din registrul normal, după data emiterii.'}</p>
       <fieldset disabled={busy} className="mt-5 grid gap-4 sm:grid-cols-2">
         <label className="sm:col-span-2">Firma emitentă<select required className={field} value={issuer} onChange={e => setIssuer(e.target.value as SalesIssuer)}>
           <option value="">Selectează firma</option><option value="goodness">The Goodness Baker Ltd</option><option value="vatra">Vatra Românească Ltd</option>

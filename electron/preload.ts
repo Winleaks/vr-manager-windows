@@ -1,3 +1,4 @@
+import type { CustomerDebtReport } from '../src/shared/customerDebt';
 import type {OfficeSnapshot,StockEntry,EditRequest} from '../src/shared/pastryDaily';
 import type { SalesDayBook, SalesIssuer } from '../src/shared/salesDayBook';
 import { contextBridge, ipcRenderer } from 'electron'
@@ -51,6 +52,7 @@ export const desktopApi = {
       ipcRenderer.invoke('adjust-stock', rawMaterialId, newStock, reason),
   },
   system: {
+    rendererReady: () => ipcRenderer.invoke('system:rendererReady'),
     getAppVersion: () => ipcRenderer.invoke('system:getAppVersion'),
     saveFile: (options: { buffer: Uint8Array; defaultPath: string; filters: any[] }) =>
       ipcRenderer.invoke('save-file', options),
@@ -164,6 +166,8 @@ export const desktopApi = {
     getInvoiceIssuerChangeOptions: (invoiceId: number): Promise<InvoiceIssuerChangeOptions> => ipcRenderer.invoke('billing:getInvoiceIssuerChangeOptions', invoiceId),
     changeInvoiceIssuer: (input: InvoiceIssuerChangeInput): Promise<{ invoiceId: number; invoiceNumber: string }> => ipcRenderer.invoke('billing:changeInvoiceIssuer', input),
     getStats: (issuerId?: number, from?: string, to?: string) => ipcRenderer.invoke('billing:getStats', issuerId, from, to),
+    getCustomerDebt: (code: SalesIssuer, from: string, to: string): Promise<CustomerDebtReport> =>
+      ipcRenderer.invoke('billing:getCustomerDebt', code, from, to),
     getSalesDayBook: (code: SalesIssuer, from: string, to: string): Promise<SalesDayBook> =>
       ipcRenderer.invoke('billing:getSalesDayBook', code, from, to),
     getPaymentReport: (from: string, to: string) => ipcRenderer.invoke('billing:getPaymentReport', from, to),

@@ -1,3 +1,8 @@
+### VR - Hub Management v0.1.156
+
+- Facturare → Exporturi → Clienți cu debit generează un sumar și detaliile facturilor din perioada selectată, cu soldul actual, pentru fiecare emitent din registrul normal.
+- Această versiune instalează suportul pentru actualizări pe componente. Actualizările compatibile descarcă fișierele modificate și se activează la repornire.
+
 ## 0.1.155 — 2 decembrie 2026
 
 Înregistrează producția dintr-un singur formular pentru patiserie și produse cu rețetă. Adăugările și corecțiile de patiserie păstrează motivul și actualizează totalul zilnic.

@@ -41,7 +41,7 @@ import { publishCompanyPaymentNow, scheduleBillingPublication } from '../integra
 import type { InvoiceIssuerChangeInput } from '../../src/shared/invoiceIssuerChange.ts';
 
 const visibilityChannels = new Set(['getClients', 'getCompanies', 'getStores', 'getAllCompaniesAndStores', 'getManualInvoiceCompanies',
-  'getCompanyProfile', 'getInvoices', 'getInvoice', 'getStats', 'getPaymentReport', 'getSalesDayBook', 'statementDocument',
+  'getCompanyProfile', 'getInvoices', 'getInvoice', 'getStats', 'getPaymentReport', 'getSalesDayBook', 'getCustomerDebt', 'statementDocument',
   'getCreditNoteDraft', 'getCreditNotes', 'getCreditNote', 'prepareCreditNotePdf', 'openCreditNotePdf', 'publicationStatus',
   'createManualInvoice', 'createWeeklyInvoices', 'createWeeklyInvoicesByZone', 'updateInvoice', 'cancelInvoice', 'changeInvoiceIssuer',
   'reissueCancelledInvoice', 'createCreditNote', 'recordCompanyPayment', 'updatePayment', 'deletePayment', 'applyCompanyCredit']);
@@ -270,6 +270,7 @@ export function registerBillingHandlers() {
     return billingRepo.reissueCancelledInvoice(invoiceId, new Date().toISOString().slice(0, 10));
   }));
   handleTrustedIpc('billing:getStats', (_, issuerId?: number, from?: string, to?: string) => billingRepo.getBillingStats(issuerId, from, to));
+  handleTrustedIpc('billing:getCustomerDebt', (_, code, from, to) => billingRepo.getCustomerDebt(code, from, to));
   handleTrustedIpc('billing:getSalesDayBook', (_, code, from, to) => billingRepo.getSalesDayBook(code, from, to));
   handleTrustedIpc('billing:getPaymentReport', (_, from: string, to: string) => billingRepo.getPaymentReport(from, to));
   handleTrustedIpc('billing:statementDocument', async (_, companyId: number, issuerId: number, from: string, to: string, action: string) => {

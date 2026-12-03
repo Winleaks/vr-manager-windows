@@ -1,7 +1,7 @@
 {
   "name": "vr-hub-management",
   "private": true,
-  "version": "0.1.155",
+  "version": "0.1.156",
   "description": "Platformă desktop integrată pentru management, producție, facturare și operațiuni VR",
   "author": "Razvan Cristofor",
   "main": "dist-electron/main.js",
@@ -86,13 +86,23 @@
             "**/*",
             "!**/*.pdb"
           ]
+        },
+        {
+          "from": "component-build/hub-base",
+          "to": "hub-base"
+        },
+        {
+          "from": "component-runtime/public.pem",
+          "to": "hub-component-public.pem"
         }
       ]
     },
     "beforePack": "scripts/verifyWindowsDocuments.cjs",
     "files": [
-      "**/*",
-      "!native{,/**/*}"
+      "component-runtime/**/*",
+      "!dist{,/**/*}",
+      "!dist-electron{,/**/*}",
+      "!component-build{,/**/*}"
     ],
     "nsis": {
       "oneClick": false,
@@ -105,6 +115,9 @@
         "repo": "vr-manager-windows",
         "releaseType": "release"
       }
-    ]
+    ],
+    "extraMetadata": {
+      "main": "component-runtime/bootstrap.cjs"
+    }
   }
 }

@@ -220,3 +220,62 @@ test('Sales Day Book exports only visible documents of the issuing company with 
     }
   } finally { db.close(); }
 });
+
+test('customer debt reconciles current balances for the selected issue period across both Excel sheets', async () => {
+  const { db, repo } = fixture();
+  try {
+    db.exec(`ALTER TABLE invoices ADD COLUMN due_date DATE;
+      UPDATE invoices SET invoice_date='2026-09-01', due_date='2026-09-08' WHERE id=1;
+      UPDATE credit_notes SET issue_date='2026-12-01' WHERE id=1;
+      INSERT INTO companies(id,client_id,name) VALUES(3,1,'Debitor B');
+      INSERT INTO stores(id,company_id,name) VALUES(3,3,'Magazin B');
+      INSERT INTO invoices(id,store_id,invoice_number,invoice_date,total_amount,paid_amount,status) VALUES
+        (3,1,'0003','2026-11-30',20.22,0,'unpaid'), (4,1,'AUG','2026-08-31',80,0,'unpaid'),
+        (5,1,'VATRA','2026-10-01',25,0,'unpaid'), (6,1,'PAID','2026-10-12',50,50,'paid'),
+        (7,1,'VOID','2026-09-02',90,0,'cancelled'), (8,3,'B','2026-11-26',125.01,0,'unpaid');
+      UPDATE payments SET payment_date='2026-12-02' WHERE invoice_id=1;
+      INSERT INTO payments(company_id,invoice_id,issuer_id,amount,payment_date,method)
+        VALUES(1,6,1,50,'2026-12-01','cash');
+      INSERT INTO invoice_identities(invoice_id,issuer_id,series,sequence_number,reference,issuer_snapshot_json)
+        SELECT id,CASE id WHEN 5 THEN 2 ELSE 1 END,'TEST',id,invoice_number,'{}' FROM invoices WHERE id>=3;
+      INSERT INTO company_credit_entries(id,company_id,issuer_id,source_type,original_amount,available_amount)
+        VALUES(1,1,1,'legacy',5.11,0);
+      INSERT INTO invoice_credit_applications(credit_entry_id,invoice_id,amount,reason,applied_at)
+        VALUES(1,1,5.11,'Fixture','2026-12-02');`);
+    const read = (code = 'goodness', from = '2026-09-01', to = '2026-11-30') => repo.getCustomerDebt(code, from, to);
+    assert.throws(() => read(), /Vizibilitatea/);
+    visibility.replaceNormalBillingVisibility(db, [2]);
+    assert.throws(() => read('both'), /emitent/);
+    assert.throws(() => read('vatra','2026-12-01'), /inversată/);
+    assert.equal(read('vatra').invoices[0].reference, 'VATRA');
+    assert.equal(read('vatra','2026-11-01').invoices.length, 0);
+    const report = read();
+    assert.deepEqual(report.invoices.map((doc: any) => doc.reference).sort(), ['0003','B','TEST-1']);
+    const { customerDebtWorkbook } = await import('../../src/utils/customerDebtWorkbook.ts');
+    const { default: ExcelJS } = await import('exceljs');
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await customerDebtWorkbook(report));
+    assert.deepEqual(book.worksheets.map(s => s.name), ['Sumar clienți', 'Facturi de achitat']);
+    const [summary, details] = book.worksheets;
+    for (const sheet of book.worksheets) {
+      assert.equal(sheet.getCell('B1').value, report.issuerName);
+      assert.deepEqual(sheet.getCell('B2').value, new Date('2026-09-01'));
+      assert.deepEqual(sheet.getCell('B3').value, new Date('2026-11-30'));
+      assert.deepEqual(sheet.getCell('B4').value, new Date(report.balanceDate));
+    }
+    const totals = new Map<string, number>();
+    for (let n=7; n<=details.rowCount; n++) {
+      const row = details.getRow(n);
+      const name = row.getCell(1).text;
+      totals.set(name, (totals.get(name) ?? 0) + Math.round(Number(row.getCell(7).value) * 100));
+      if (row.getCell(3).value === 'TEST-1') {
+        assert.equal(row.getCell(7).value, 64.89);
+        assert.deepEqual(row.getCell(5).value, new Date('2026-09-08'));
+      }
+    }
+    assert.deepEqual([summary.getCell('A7').value, summary.getCell('B7').value, summary.getCell('C7').value], ['Debitor B',1,125.01]);
+    assert.deepEqual([summary.getCell('B8').value, summary.getCell('C8').value], [2,85.11]);
+    for (const n of [7,8]) assert.equal(Math.round(Number(summary.getCell(n,3).value)*100), totals.get(summary.getCell(n,1).text));
+    assert.deepEqual([summary.getCell('B9').value, summary.getCell('C9').value], [3,210.12]);
+  } finally { db.close(); }
+});

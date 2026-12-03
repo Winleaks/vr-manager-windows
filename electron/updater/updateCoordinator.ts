@@ -2,7 +2,10 @@ import { app, BrowserWindow } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { createUpdateStateStore } from './updateState';
 
-const updateState = createUpdateStateStore(app.getVersion());
+import { componentRuntime } from './componentRuntime';
+
+const updateState = createUpdateStateStore(componentRuntime?.version ?? app.getVersion());
+let componentDownload = false;
 let initialized = false;
 let confirmInstall: () => boolean = () => true;
 let cancelInstallApproval: () => void = () => {};
@@ -56,14 +59,28 @@ export function getUpdateState() {
 export function checkForUpdates() {
   initializeUpdater();
   if (checkInFlight) return checkInFlight;
+  if (downloadInFlight || updateState.snapshot().status === 'downloaded') return Promise.resolve(updateState.snapshot());
   updateState.checking();
   broadcast();
-  checkInFlight = autoUpdater.checkForUpdates()
-    .then((result) => {
-      if (result?.isUpdateAvailable) updateState.available(result.updateInfo);
+  checkInFlight = (async () => {
+      componentDownload = false;
+      if (componentRuntime) {
+        const candidate = await componentRuntime.check();
+        if (candidate.kind === 'current') {
+          updateState.notAvailable();
+          return broadcast();
+        }
+        if (candidate.kind === 'components') {
+          componentDownload = true;
+          updateState.available({ ...candidate, downloadBytes: candidate.bytes });
+          return broadcast();
+        }
+      }
+      const result = await autoUpdater.checkForUpdates();
+      if (result?.isUpdateAvailable) updateState.available({ ...result.updateInfo, kind: 'installer', downloadBytes: result.updateInfo.files?.[0]?.size });
       else updateState.notAvailable();
       return broadcast();
-    })
+    })()
     .catch((error) => {
       console.error('Eroare la verificarea update-urilor:', error);
       updateState.failed();
@@ -84,7 +101,10 @@ export function downloadUpdate() {
   }
   updateState.downloading(0);
   broadcast();
-  downloadInFlight = autoUpdater.downloadUpdate().finally(() => {
+  const download = componentDownload && componentRuntime
+    ? componentRuntime.download(percent => { updateState.downloading(percent); broadcast(); }).then(() => { updateState.downloaded(); broadcast(); })
+    : autoUpdater.downloadUpdate();
+  downloadInFlight = download.catch(error => { updateState.failed(); broadcast(); throw error; }).finally(() => {
     downloadInFlight = null;
   });
   return downloadInFlight;
@@ -95,6 +115,12 @@ export function installUpdate() {
     throw new Error('Actualizarea nu a fost încă descărcată.');
   }
   if (!confirmInstall()) throw new Error('Instalarea a fost amânată. Hub rămâne deschis.');
-  try { autoUpdater.quitAndInstall(false, true); }
+  try {
+    if (componentDownload && componentRuntime) {
+      componentRuntime.activate();
+      app.relaunch();
+      app.quit();
+    } else autoUpdater.quitAndInstall(false, true);
+  }
   catch (error) { cancelInstallApproval(); throw error; }
 }

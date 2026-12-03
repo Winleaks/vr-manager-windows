@@ -81,6 +81,7 @@ export function UpdateModal() {
         <div className="p-6">
           {status === 'available' && (
             <div className="space-y-6">
+              {versionInfo?.kind && <p>{versionInfo.kind === 'components' ? 'Actualizare pe componente' : 'Instalator Windows'}{typeof versionInfo.downloadBytes === 'number' && ` · ${new Intl.NumberFormat('ro-RO').format(versionInfo.downloadBytes)} octeți`}</p>}
               <div>
                 <h3 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-3">Noutăți / Corecții (Changelog)</h3>
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 max-h-48 overflow-y-auto custom-scrollbar">
@@ -104,7 +105,7 @@ export function UpdateModal() {
                   className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-sm flex items-center gap-2 transition-colors"
                 >
                   <DownloadCloud size={20} />
-                  Descarcă și Instalează
+                  Descarcă actualizarea
                 </button>
               </div>
             </div>
@@ -141,7 +142,7 @@ export function UpdateModal() {
                   onClick={handleInstall}
                   className="px-8 py-3 bg-green-600 hover:bg-green-700 text-white font-bold rounded-xl shadow-sm flex items-center gap-2 transition-colors"
                 >
-                  OK (Restartare)
+                  Repornește pentru actualizare
                   <ChevronRight size={20} />
                 </button>
               </div>
