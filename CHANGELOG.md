@@ -1,3 +1,9 @@
+### VR - Hub Management v0.1.157
+
+- Producția zilnică se deschide pe ieri. Biroul poate înregistra zile anterioare independent de tura patiserului.
+- Variantele de producție sunt grupate în ordinea catalogului activ. Cornulețele și saleurile se declară în grame.
+- În perioada de completare a producției, soldul reflectă mișcările fizice. Scăderea la comenzi este suspendată.
+
 ### VR - Hub Management v0.1.156
 
 - Facturare → Exporturi → Clienți cu debit generează un sumar și detaliile facturilor din perioada selectată, cu soldul actual, pentru fiecare emitent din registrul normal.

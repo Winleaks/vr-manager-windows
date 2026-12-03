@@ -8,7 +8,7 @@ export async function registerPastryProduction(product:string, productionDay:str
   if(!snapshot.writer || !snapshot.online) throw Error('Pentru a înregistra patiseria, conectează calculatorul principal la internet.');
   const state=snapshot.report.states?.[product];
   if(!state || snapshot.report.day!==day) throw Error('Produsul sau ziua nu mai este disponibilă. Actualizează producția.');
-  if(day>snapshot.report.activeDay)throw Error('Ziua de producție selectată nu a început încă.');
+  if(day>(snapshot.report.officeLastDay??snapshot.report.activeDay))throw Error('Ziua de producție selectată nu a început încă.');
   const saved=sessionStorage.getItem(key);
   const entry:EditRequest=saved?JSON.parse(saved):{request:crypto.randomUUID(),action:'add',day,product,toDay:day,toProduct:product,
     qty,reason,version:state.version,targetVersion:state.version};

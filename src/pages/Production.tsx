@@ -1,3 +1,4 @@
+import {productionUnit,officeProductionDay} from '../shared/pastryDaily';
 import {registerPastryProduction} from './registerPastryProduction';
 import {PastryEdit} from './PastryEdit';
 import {PastryDaily} from './PastryDaily';
@@ -13,7 +14,7 @@ export default function Production() {
   const [finishedProducts, setFinishedProducts] = useState<any[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
-  const [selectedDay, setSelectedDay] = useState('');
+  const [selectedDay, setSelectedDay] = useState(()=>officeProductionDay());
   const [snapshot, setSnapshot] = useState<OfficeSnapshot | null>(null);
   const [reportError, setReportError] = useState('');
   const [manualError, setManualError] = useState('');
@@ -24,13 +25,13 @@ export default function Production() {
   const [saving, setSaving] = useState(false);
   const [productionDate, setProductionDate] = useState('');
   const request = useRef(0);
-  const day = selectedDay || (snapshot ? shiftDate(snapshot.report.day, -1) : '');
+  const day = selectedDay;
   const rows = productionRows(day, snapshot?.report, productions);
 
   const read = useCallback(async () => {
     const seq = ++request.current;
     try {
-      const next = await api.productions.pastryReport(selectedDay ? shiftDate(selectedDay, 1) : '');
+      const next = await api.productions.pastryReport(shiftDate(selectedDay, 1));
       if (seq === request.current) {
         setSnapshot(next);
         setReportError('');
@@ -55,18 +56,21 @@ export default function Production() {
     request.current++;
     setSnapshot(null);
     setReportError('');
-    setSelectedDay(value);
+    setSelectedDay(value || officeProductionDay());
   }
   const [notes, setNotes] = useState('');
   const [items, setItems] = useState([{ finished_product_id: '', quantity_produced: '1' }]);
 
-  const pastryOptions=new Map((snapshot?.report.products??[]).map(p=>[p.id,pastryName(p)]));
+  const pastryOptions=new Set((snapshot?.report.products??[]).map(p=>p.id));
   const localOptions=finishedProducts.filter(fp=>{
-    const pastryId=fp.pastry_product_id || snapshot?.report.aliases?.[fp.external_product_id] || (pastryOptions.has(fp.external_product_id)?fp.external_product_id:null);
+    const pastryId=snapshot?.report.aliases?.[fp.external_product_id] || fp.pastry_product_id || (pastryOptions.has(fp.external_product_id)?fp.external_product_id:null);
     if(!pastryId)return true;
-    if(!pastryOptions.has(pastryId))pastryOptions.set(pastryId,fp.name_ro||fp.name);
     return false;
   });
+  const choices=[
+    ...(snapshot?.report.products??[]).filter(p=>p.active!==false).map(p=>({value:'pastry:'+p.id,label:pastryName(p),unit:p.stockUnit,order:p.displayOrder})),
+    ...localOptions.map(p=>({value:String(p.id),label:p.name,unit:p.production_unit,order:p.display_order})),
+  ].sort((a,b)=>(a.order??Infinity)-(b.order??Infinity)||a.label.localeCompare(b.label,'ro'));
   const hasPastry=items.some(item=>item.finished_product_id.startsWith('pastry:'));
   const [saveError,setSaveError]=useState('');
 
@@ -98,7 +102,7 @@ export default function Production() {
     if (saving) return;
     if(validItems.some(i=>!Number.isFinite(Number(i.quantity_produced))||Number(i.quantity_produced)<=0||
       (i.finished_product_id.startsWith('pastry:')&&!Number.isSafeInteger(Number(i.quantity_produced))))){
-      setSaveError('Introdu cantități pozitive. Pentru patiserie folosește bucăți întregi.');return;
+      setSaveError('Introdu cantități pozitive. Folosește cantități întregi în unitatea de producție afișată.');return;
     }
     if(hasPastry&&!notes.trim()){setSaveError('Completează motivul înregistrării.');return}
     setSaveError('');
@@ -171,7 +175,7 @@ export default function Production() {
                 <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-600">{day.split('-').reverse().join('.')}</td>
                 <th scope="row" className="px-4 py-3 font-semibold text-slate-800">{row.label}</th>
                 <td className="px-4 py-3 text-right font-semibold tabular-nums">{row.quantity.toLocaleString('ro-RO')}</td>
-                <td className="px-4 py-3 text-slate-600">{row.unit}</td>
+                <td className="px-4 py-3 text-slate-600">{productionUnit(row.unit)}</td>
                 <td className="max-w-xs break-words px-4 py-3 text-slate-600">{[...row.notes,last?.reason].filter(Boolean).join(' · ') || '—'}</td>
                 <td className="px-4 py-3"><span className="inline-block rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800">
                   {last ? (last.after===0?'Anulat':last.action==='add'?'Adăugat de birou':'Corectat') : row.pastry && row.manual ? 'Patiserie și manual' : row.pastry ? 'Declarat de patiserie' : 'Înregistrat manual'}
@@ -235,10 +239,7 @@ export default function Production() {
                         className="w-full border border-slate-300 rounded-lg p-2 focus:ring-2 focus:ring-blue-500 outline-none bg-white text-sm"
                       >
                         <option value="">-- Produs --</option>
-                        {Array.from(pastryOptions,([id,label])=><option key={id} value={'pastry:'+id}>{label} (buc.)</option>)}
-                        {localOptions.map(fp => (
-                          <option key={fp.id} value={fp.id}>{fp.name} (UM: {fp.production_unit})</option>
-                        ))}
+                        {choices.map(p=><option key={p.value} value={p.value}>{p.label} ({productionUnit(p.unit)})</option>)}
                       </select>
                     </div>
                     <div className="w-24">

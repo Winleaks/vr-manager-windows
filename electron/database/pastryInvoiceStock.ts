@@ -10,6 +10,7 @@ export function stockQuantities(rows:StockLine[]) {
 }
 
 export function pastryProduct(db:Db,sku:string) {
+  if(db.prepare('SELECT 1 FROM pastry_weighted_skus WHERE sku=?').get(sku))return sku;
   return (db.prepare('SELECT product FROM pastry_sku_stock WHERE sku=? UNION ALL SELECT external_id FROM pastry_managed_products WHERE external_id=? LIMIT 1')
     .get(sku,sku) as {product:string}|undefined)?.product;
 }

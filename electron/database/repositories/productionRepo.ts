@@ -5,7 +5,7 @@ import { productDisplayName } from '../productDisplayName';
 export const productionRepo = {
   getAll: () => {
     const rows = db.prepare(`
-      SELECT p.*, COALESCE(NULLIF(cp.name, ''), fp.name) as product_name, cp.variant_label, fp.production_unit, fp.external_product_id
+      SELECT p.*, COALESCE(cp.available,fp.is_active) AS active,COALESCE(cp.display_order,fp.display_order) AS display_order, COALESCE(NULLIF(cp.name, ''), fp.name) as product_name, cp.variant_label, fp.production_unit, fp.external_product_id
       FROM productions p
       JOIN finished_products fp ON p.finished_product_id = fp.id
       LEFT JOIN cloud_products cp ON cp.supabase_product_id = fp.external_product_id
@@ -15,7 +15,7 @@ export const productionRepo = {
   },
 
   create: (productId: number, quantity: number, date: string, notes: string) => {
-    if(db.prepare('SELECT 1 FROM finished_products f JOIN pastry_managed_products m ON f.external_product_id=m.external_id WHERE f.id=?').get(productId))
+    if(db.prepare('SELECT 1 FROM finished_products f JOIN pastry_local_stock_map m ON f.id=m.id WHERE f.id=?').get(productId))
       throw Error('Acest produs este înregistrat din panoul patiseriei.');
     return createProductionTransaction(db, productId, quantity, date, notes);
   }

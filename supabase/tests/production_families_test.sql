@@ -1,0 +1,52 @@
+-- Integration test for an isolated database with the production catalog.
+begin;
+do $test$
+declare
+ d date; group_id uuid:='5956d0b5-059d-4ed6-96cb-4cd7f135361d'; saleuri uuid:='06bbe6ab-d21b-4aeb-b8d0-9605ced1fa1f';
+ bun uuid:='34741e4d-227b-4f5a-9fb2-78f99bf1a069'; poppy uuid:='3ecb8e08-8f69-4888-8d86-d3b9eb750f34';
+ sku300 uuid; sku1000 uuid; o uuid:=gen_random_uuid(); body jsonb; state jsonb; report jsonb; base bigint; prev bigint;
+begin
+ select pastry.sync_clock() into d;
+ assert pastry.production_date('2026-12-03 02:59:59+00')=date '2026-12-02';
+ assert pastry.production_date('2026-12-03 03:00:00+00')=date '2026-12-03';
+ assert pastry.production_date('2026-07-01 01:59:59+00')=date '2026-06-30';
+ assert pastry.production_date('2026-07-01 02:00:00+00')=date '2026-07-01';
+ select day into strict d from pastry.shift;
+ select sku_id into strict sku300 from private.production_stock_catalog where production_id=group_id and factor=300 and sku_id<>group_id limit 1;
+ select sku_id into strict sku1000 from private.production_stock_catalog where production_id=group_id and factor=1000 limit 1;
+ assert pastry.family(poppy)=bun;
+ assert pastry.family('e4add3af-8267-4fd4-b974-355fabacc2b1')='387c5588-0edb-44f2-9d34-899b61105960';
+ assert pastry.family('621a5074-fb18-4f66-8ea9-26dabd9c1082')=pastry.family('5ea77768-7409-4464-956d-74805d850393');
+ assert pastry.family('fc38b052-c0ed-4869-a013-27219fbeef7e')<>bun;
+ assert not exists(select from pg_trigger where tgname in ('inventory_order_line','inventory_order_state'));
+ assert (select unit='g' from private.production_families where id=saleuri);
+ select balance into strict base from pastry.inventory_balance where product=group_id;
+ state:=pastry.declaration_state(d,group_id);
+ body:=jsonb_build_object('action','add','request',gen_random_uuid(),'product',group_id,'toProduct',group_id,'day',d,'toDay',d,'qty',50000,'reason','Test','version',state->>'version','targetVersion',state->>'version');
+ perform public.pastry_office('edit',body,'Fixture');perform public.pastry_office('edit',body,'Fixture');
+ assert (select balance=base+50000 from pastry.inventory_balance where product=group_id);
+ insert into public.orders(id,status,delivery_date) values(o,'open',d+1);
+ insert into public.order_items(order_id,product_id,qty_ordered) values(o,sku300,2),(o,sku1000,1);
+ assert (select balance=base+50000 from pastry.inventory_balance where product=group_id);
+ update public.order_items set qty_ordered=1 where order_id=o and product_id=sku300;
+ assert (select balance=base+50000 from pastry.inventory_balance where product=group_id);
+ update public.orders set status='cancelled' where id=o;
+ assert (select balance=base+50000 from pastry.inventory_balance where product=group_id);
+ body:=jsonb_build_object('request',gen_random_uuid(),'product',sku1000,'kind','invoice_sale','qty',1);
+ perform public.pastry_office('post',body,'Fixture');perform public.pastry_office('post',body,'Fixture');
+ body:=body||jsonb_build_object('request',gen_random_uuid(),'kind','stock_return','product',sku300,'qty',5);
+ perform public.pastry_office('post',body,'Fixture');
+ body:=body||jsonb_build_object('request',gen_random_uuid(),'day',d,'kind','waste','product',group_id,'qty',600);
+ perform public.pastry_office('post',body,'Fixture');
+ assert (select balance=base+49900 from pastry.inventory_balance where product=group_id);
+ report:=public.pastry_office('report',jsonb_build_object('day',d),'Fixture');
+ assert (select count(*)=1 from jsonb_array_elements(report->'products') e where e->>'name'='Cornulețe' and e->>'stockUnit'='g');
+ assert (report->'aliases'->>sku1000::text)::uuid=group_id;
+ assert (report->'factors'->>sku1000::text)::int=1000;
+ update public.products set available=false where id in(select sku_id from private.production_stock_catalog where production_id=bun);
+ assert not exists(select from pastry.inventory_rows(d) where item->>'id'=bun::text);
+ update public.products set available=true,display_order=-100 where id=poppy;
+ assert (select active and display_order=-100 from private.production_families where id=bun);
+ assert not has_function_privilege('anon','public.pastry_office(text,jsonb,text)','execute');
+end $test$;
+rollback;

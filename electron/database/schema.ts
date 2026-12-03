@@ -354,28 +354,31 @@ CREATE TABLE IF NOT EXISTS pastry_cash_events(
  kind TEXT NOT NULL, qty INTEGER NOT NULL, ref TEXT, sent INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS pastry_sku_stock(sku TEXT PRIMARY KEY, product TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS pastry_weighted_skus(sku TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS pastry_invoice_stock(invoice INTEGER NOT NULL,product TEXT NOT NULL,qty INTEGER NOT NULL,PRIMARY KEY(invoice,product));
 CREATE VIEW IF NOT EXISTS pastry_local_stock_map AS
  SELECT f.id,COALESCE(a.product,m.external_id) product FROM finished_products f
  LEFT JOIN pastry_sku_stock a ON a.sku=f.external_product_id LEFT JOIN pastry_managed_products m ON m.external_id=f.external_product_id
  WHERE a.product IS NOT NULL OR m.external_id IS NOT NULL;
-CREATE TRIGGER IF NOT EXISTS pastry_credit_return AFTER INSERT ON finished_product_movements
+DROP TRIGGER IF EXISTS pastry_credit_return;
+CREATE TRIGGER pastry_credit_return AFTER INSERT ON finished_product_movements
  WHEN NEW.movement_type IN ('credit_note_return','credit_note_return_reversal','protected_registry_return','protected_registry_return_reversal')
  AND EXISTS(SELECT 1 FROM pastry_local_stock_map WHERE id=NEW.finished_product_id)
  BEGIN
  SELECT CASE WHEN NEW.quantity<>CAST(NEW.quantity AS INTEGER) THEN RAISE(ABORT,'Cantitate de patiserie nevalidă') END;
  INSERT INTO pastry_cash_events(request,item,product,kind,qty)
- SELECT lower(hex(randomblob(16))),NEW.id,f.product,CASE WHEN NEW.movement_type LIKE '%reversal' THEN 'return_reversal' ELSE 'stock_return' END,NEW.quantity
+ SELECT lower(hex(randomblob(16))),NEW.id,COALESCE((SELECT w.sku FROM finished_products p JOIN pastry_weighted_skus w ON w.sku=p.external_product_id WHERE p.id=f.id),f.product),CASE WHEN NEW.movement_type LIKE '%reversal' THEN 'return_reversal' ELSE 'stock_return' END,NEW.quantity
  FROM pastry_local_stock_map f WHERE f.id=NEW.finished_product_id;
  END;
 CREATE INDEX IF NOT EXISTS pastry_cash_pending ON pastry_cash_events(sent,seq);
 DROP TRIGGER IF EXISTS pastry_cash_sale;
-CREATE TRIGGER IF NOT EXISTS pastry_cash_sale_canonical AFTER INSERT ON cash_transaction_items
+DROP TRIGGER IF EXISTS pastry_cash_sale_canonical;
+CREATE TRIGGER pastry_cash_sale_canonical AFTER INSERT ON cash_transaction_items
  WHEN EXISTS(SELECT 1 FROM pastry_local_stock_map WHERE id=NEW.finished_product_id)
  BEGIN
  SELECT CASE WHEN NEW.quantity<>CAST(NEW.quantity AS INTEGER) OR NEW.quantity<=0 THEN RAISE(ABORT,'Cantitate de patiserie nevalidă') END;
  INSERT INTO pastry_cash_events(request,item,product,kind,qty)
- SELECT lower(hex(randomblob(16))),NEW.id,f.product,'cash_sale',NEW.quantity FROM pastry_local_stock_map f WHERE f.id=NEW.finished_product_id;
+ SELECT lower(hex(randomblob(16))),NEW.id,COALESCE((SELECT w.sku FROM finished_products p JOIN pastry_weighted_skus w ON w.sku=p.external_product_id WHERE p.id=f.id),f.product),'cash_sale',NEW.quantity FROM pastry_local_stock_map f WHERE f.id=NEW.finished_product_id;
  END;
 CREATE TRIGGER IF NOT EXISTS pastry_cash_return BEFORE DELETE ON cash_transaction_items
  BEGIN

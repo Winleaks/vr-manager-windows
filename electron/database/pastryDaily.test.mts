@@ -53,3 +53,9 @@ test('cele 759 din raportul pentru livrarea din 2 decembrie apar exclusiv la fab
   assert.equal(rows.reduce((n,r)=>n+r.quantity,0),759);
   assert.equal(productionRows('2026-12-02',report,[]).length,0);
 });
+
+import {officeProductionDay} from '../../src/shared/pastryDaily.ts';
+test('management opens on yesterday in London even when the pastry shift is stale',()=>{
+  assert.equal(officeProductionDay(new Date('2026-12-03T16:44:00Z')),'2026-12-02');
+  assert.equal(officeProductionDay(new Date('2026-07-01T23:30:00Z')),'2026-07-01');
+});

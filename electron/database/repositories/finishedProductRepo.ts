@@ -13,7 +13,7 @@ export const finishedProductRepo = {
       LEFT JOIN pastry_local_stock_map pm ON pm.id=fp.id
       LEFT JOIN categories c ON fp.category_id = c.id
       LEFT JOIN cloud_products cp ON cp.supabase_product_id = fp.external_product_id
-      WHERE fp.is_active = 1
+      WHERE fp.is_active = 1 AND COALESCE(cp.available,1)=1
       ORDER BY CASE WHEN COALESCE(cp.display_order, fp.display_order) IS NULL THEN 1 ELSE 0 END,
                COALESCE(cp.display_order, fp.display_order), COALESCE(cp.name, fp.name) COLLATE NOCASE, fp.id
     `).all() as any[];

@@ -18,10 +18,15 @@ async function loadPastryReport(day:string):Promise<OfficeSnapshot>{
   if(report){
    const snapshot=report,updated=new Date().toISOString();
    connection.transaction(()=>{
+    if(snapshot.factors){
+      connection.prepare('DELETE FROM pastry_weighted_skus').run();
+      const insert=connection.prepare('INSERT INTO pastry_weighted_skus VALUES(?)');
+      for(const sku of Object.keys(snapshot.factors))insert.run(sku);
+    }
     if(snapshot.aliases){
      connection.prepare('DELETE FROM pastry_sku_stock').run();
      const alias=connection.prepare('INSERT INTO pastry_sku_stock VALUES(?,?)');
-     for(const [sku,product] of Object.entries(snapshot.aliases))alias.run(sku,product);
+     for(const [sku,product] of Object.entries(snapshot.saleAliases??snapshot.aliases))alias.run(sku,product);
     }
     const match=connection.prepare('SELECT current_stock,production_unit FROM finished_products WHERE external_product_id=? AND is_active=1');
     const write=connection.prepare('UPDATE finished_products SET current_stock=? WHERE external_product_id=? AND current_stock<>? AND is_active=1');
