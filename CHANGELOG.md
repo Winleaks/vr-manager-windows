@@ -1,3 +1,7 @@
+### VR - Hub Management v0.1.158
+
+- Banca unui transfer poate fi corectată și când factura are o notă de credit sau credit aplicat. Soldul și alocările încasării se păstrează.
+
 ### VR - Hub Management v0.1.157
 
 - Producția zilnică se deschide pe ieri. Biroul poate înregistra zile anterioare independent de tura patiserului.

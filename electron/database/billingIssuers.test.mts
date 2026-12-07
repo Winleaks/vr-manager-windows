@@ -712,7 +712,7 @@ test('payment correction preserves credit-note/applied-credit protections and re
     const invoices = createInvoiceBatchTransaction(connection, [10, 20].map(amount => ({ storeId: store1,
       items: [{ productName: 'Bread', quantity: 2, unitPrice: amount / 2 }] })), '2026-08-31');
     for (const invoice of invoices) recordCompanyPaymentTransaction(connection, { companyId: company1, issuerId: goodnessId,
-      invoiceId: invoice.invoiceId, amount: 2, paymentDate: '2026-09-01', method: 'cash' });
+      invoiceId: invoice.invoiceId, amount: 2, paymentDate: '2026-09-01', method: 'transfer', bankName: 'HSBC' });
     connection.prepare('UPDATE billing_issuers SET credit_note_sequence_confirmed=1 WHERE id=?').run(goodnessId);
     const item = connection.prepare('SELECT id FROM invoice_items WHERE invoice_id=?').get(invoices[0].invoiceId) as { id: number };
     createCreditNoteTransaction(connection, { issueDate: new Date().toISOString().slice(0, 10), reason: 'Test note', items: [{ invoiceItemId: item.id, quantity: 1, unitAmount: 5 }] });
@@ -725,6 +725,15 @@ test('payment correction preserves credit-note/applied-credit protections and re
     updatePaymentTransaction(connection, { ...paymentEditVersion(connection, allocation.id), id: allocation.id, amount: 10, method: 'cash', reason: 'Partial receipt correction' });
     applyCompanyCreditTransaction(connection, { companyId: company1, issuerId: goodnessId, invoiceId: invoices[1].invoiceId, amount: 3, reason: 'Test credit' });
     const snapshot = () => ['payments', 'invoices', 'company_credit_entries', 'invoice_credit_applications', 'billing_audit_events'].map(table => connection.prepare(`SELECT * FROM ${table}`).all());
+    const financialsBefore = snapshot().slice(1, 4);
+    for (const invoice of invoices) {
+      const payment = connection.prepare('SELECT id FROM payments WHERE invoice_id=? ORDER BY id LIMIT 1').get(invoice.invoiceId) as { id: number };
+      const edit = { ...paymentEditVersion(connection, payment.id), id: payment.id, amount: 2, method: 'transfer' as const, bankName: 'Virgin', reason: 'Correct bank' };
+      assert.deepEqual(updatePaymentTransaction(connection, edit).allocations, [{ invoiceId: invoice.invoiceId, amount: 2 }]);
+      assert.equal((connection.prepare('SELECT bank_name FROM payments WHERE id=?').get(payment.id) as { bank_name: string }).bank_name, 'Virgin');
+      assert.throws(() => updatePaymentTransaction(connection, { ...edit, ...paymentEditVersion(connection, payment.id), method: 'cash' }), /Credit Note sau credit aplicat/);
+    }
+    assert.deepEqual(snapshot().slice(1, 4), financialsBefore);
     const before = snapshot();
     for (const invoice of invoices) {
       const payment = connection.prepare('SELECT id FROM payments WHERE invoice_id=? ORDER BY id LIMIT 1').get(invoice.invoiceId) as { id: number };

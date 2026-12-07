@@ -1097,9 +1097,10 @@ export function updatePaymentTransaction(connection: SqliteDatabase, input: Upda
 
     const paymentDate = requestedDate ?? payment.payment_date;
     let allocations: Array<{ invoiceId: number | null; amount: number }> = [{ invoiceId: payment.invoice_id, amount }];
-    const dateOnly = amount === payment.amount && method === payment.method && bankName === payment.bank_name;
-    if (dateOnly) {
-      // A date correction does not reallocate payments or consume company credit.
+    const sameAllocation = amount === payment.amount && method === payment.method;
+    if (sameAllocation) {
+      // Bank and date corrections preserve the original allocation.
+      if (bankName !== payment.bank_name) connection.prepare('UPDATE payments SET bank_name = ? WHERE id = ?').run(bankName, paymentId);
     } else if (payment.invoice_id) {
       const identity = connection.prepare(`SELECT i.status, s.company_id, ii.issuer_id
         FROM invoices i JOIN stores s ON s.id = i.store_id
