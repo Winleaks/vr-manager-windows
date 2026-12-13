@@ -1,3 +1,7 @@
+### VR - Hub Management v0.1.160
+
+- Daily Cash folosește data încasării și când șoferul a declarat inițial zero. La pornire, Writer-ul verifică și aceste încasări din 12 decembrie sincronizate pe 13 și corectează data după backup.
+
 ### VR - Hub Management v0.1.159
 
 - Daily Cash înregistrează încasările șoferilor în ziua încasării, inclusiv când Writer-ul pornește după mai multe zile. Soldurile se reportează automat.

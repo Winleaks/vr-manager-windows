@@ -297,3 +297,28 @@ test('late cash creates a missing historical day using the London calendar durin
     db.close();
   }
 });
+
+test('first money after zero belongs to collection day on restart and after legacy repair', async t => {
+  const { repairDecemberDriverCash } = await import('./driverCashDateRepair.ts');
+  const { db, command } = fixture();
+  t.after(() => db.close());
+  const collected = Date.parse('2026-12-12T04:40:20Z');
+  const today = '2026-12-13';
+  for (const amount of [4000, 6500]) {
+    const root = randomUUID();
+    const zero = { ...command, operation_id: root, root_operation_id: root, company_id: null,
+      amount_pence: 0, recorded_at_ms: collected, collected_at_ms: collected };
+    applyDriverCash(db, zero, today);
+    applyDriverCash(db, { ...zero, operation_id: randomUUID(), previous_operation_id: root, revision: 2,
+      company_id: command.company_id, amount_pence: amount, recorded_at_ms: collected + 240000 }, today);
+  }
+  assert.equal(getDailyCashReportSnapshot(db, '2026-12-12')?.totalIn, 105);
+  assert.equal(getDailyCashReportSnapshot(db, today)?.totalIn, 0);
+  db.exec(`UPDATE cash_transactions SET cash_day_id=(SELECT id FROM cash_days WHERE date='2026-12-13');
+    UPDATE cash_days SET opening_balance=0, closing_balance=CASE WHEN is_closed THEN 0 END;`);
+  assert.equal(await repairDecemberDriverCash(db, async () => 'verified.db'), 2);
+  assert.equal(getDailyCashReportSnapshot(db, '2026-12-12')?.balance, 105);
+  assert.equal(getDailyCashReportSnapshot(db, today)?.totalIn, 0);
+  assert.equal(getDailyCashReportSnapshot(db, today)?.openingBalance, 105);
+  assert.equal(await repairDecemberDriverCash(db, async () => 'verified.db'), 0);
+});

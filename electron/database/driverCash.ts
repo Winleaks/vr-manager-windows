@@ -162,7 +162,11 @@ export function applyDriverCash(db: Database.Database, input: unknown, today = l
       for (const p of payments) db.prepare('INSERT INTO driver_cash_allocations(root_id,operation_id,payment_id,amount) VALUES(?,?,?,?)').run(c.root_operation_id,c.operation_id,p.id,p.amount);
     }
     const collectedAt = c.collected_at_ms ?? c.recorded_at_ms;
-    const cashDate = old ? today : companyPaymentDate(collectedAt);
+    // Zero declarations establish continuity but do not post money.
+    const hasPriorCash = old && (before > 0 || db.prepare(
+      'SELECT 1 FROM cash_transactions WHERE driver_cash_root = ? LIMIT 1'
+    ).get(c.root_operation_id));
+    const cashDate = hasPriorCash ? today : companyPaymentDate(collectedAt);
     if (cashDate > today) throw new Error('Data încasării este în viitor față de ziua de casă.');
     const difference = c.amount_pence - before;
     if (difference !== 0) {
