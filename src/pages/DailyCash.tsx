@@ -298,8 +298,12 @@ export function DailyCash() {
                     data.map(t => (
                       <tr key={t.id} className="hover:bg-slate-50 transition-colors">
                         <td className="px-6 py-4 text-slate-500">
-                          {new Date(t.created_at).toLocaleDateString('ro-RO')} <br/>
-                          <span className="text-xs">{new Date(t.created_at).toLocaleTimeString('ro-RO', {hour:'2-digit', minute:'2-digit'})}</span>
+                          {(t.driver_cash_root && t.transaction_date
+                            ? new Date(`${t.transaction_date}T00:00:00`)
+                            : new Date(t.created_at)).toLocaleDateString('ro-RO')} <br/>
+                          <span className="text-xs" title={t.driver_cash_root ? new Date(t.created_at).toLocaleString('ro-RO') : undefined}>
+                            {t.driver_cash_root && 'Import '}{new Date(t.created_at).toLocaleTimeString('ro-RO', {hour:'2-digit', minute:'2-digit'})}
+                          </span>
                         </td>
                         <td className="px-6 py-4">
                           {t.type === 'IN' 

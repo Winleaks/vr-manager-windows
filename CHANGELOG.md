@@ -1,3 +1,9 @@
+### VR - Hub Management v0.1.159
+
+- Daily Cash înregistrează încasările șoferilor în ziua încasării, inclusiv când Writer-ul pornește după mai multe zile. Soldurile se reportează automat.
+
+- La pornire, Writer-ul creează un backup și mută pe 12 decembrie încasările confirmate pentru acea zi și importate pe 13. Regenerați rapoartele afectate.
+
 ### VR - Hub Management v0.1.158
 
 - Banca unui transfer poate fi corectată și când factura are o notă de credit sau credit aplicat. Soldul și alocările încasării se păstrează.

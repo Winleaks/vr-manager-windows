@@ -1,3 +1,5 @@
+import { repairDecemberDriverCash } from './database/driverCashDateRepair'
+import { createVerifiedSnapshot, dbFolder } from './database/db'
 import {flushPastrySales,readPastryReport} from './integrations/pastryReport';
 import {startDriverCashSync,stopDriverCashSync} from './integrations/driverCashNotifications';
 import {startBillingPublisher} from './integrations/billingPublisher';
@@ -208,6 +210,17 @@ app.whenReady().then(async () => {
     callback(false)
   })
   initDb()
+  if (getDeviceRole() === 'writer') {
+    try {
+      const moved = await repairDecemberDriverCash(db, () => createVerifiedSnapshot(
+        path.join(dbFolder, 'backups', `before-driver-cash-20261212-${Date.now()}.db`)
+      ))
+      if (moved) console.log(`[Daily Cash] Încasări mutate pe 12 decembrie: ${moved}`)
+    } catch (error) {
+      console.error('[Daily Cash] Corectarea datei a eșuat', error)
+      dialog.showErrorBox('Daily Cash', 'Corectarea încasărilor din 12 decembrie a eșuat. Verifică backupul și repornește aplicația.')
+    }
+  }
   startDriverCashSync()
   startBillingPublisher()
   powerMonitor.on('resume',startDriverCashSync)

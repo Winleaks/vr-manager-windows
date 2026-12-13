@@ -8,7 +8,9 @@ Migrarea 26 adaugă un registru de comenzi, grupuri de plăți și o coadă dura
 
 Identitățile magazinului și companiei sunt UUID-uri explicite. Șoferul platformei are un ID local legat unic de UUID; nu se îmbină cu un șofer manual după nume. Compania lipsă sau asocierea ambiguă blochează numai procesarea financiară, păstrând declarația pentru rezolvare. După corectarea asocierii explicite și sincronizarea clienților, folosiți „Reîncearcă după rezolvare”. În platformă, 43 din 245 magazine active nu aveau companie asociată la verificarea din 7 octombrie (25 dintre magazinele cu comenzi în ultimele 30 de zile). Nu au fost atribuite automat.
 
-Corectarea din Hub inversează grupul anterior și realocă suma; 0 anulează încasarea păstrând istoricul. Nu permite editarea separată a unei alocări sau doar a casei. Creditul consumat, intervențiile concurente sau documentele dependente produc conflict. Diferențele sunt în ziua curentă; ziua curentă închisă se redeschide auditat, iar raportul trebuie regenerat. Zilele istorice nu se rescriu.
+Prima înregistrare în Daily Cash folosește data încasării în fusul Europe/London. O declarație importată ulterior actualizează ziua încasării și soldurile reportate, păstrează zilele închise și marchează rapoartele afectate pentru regenerare.
+
+Corectarea din Hub inversează grupul anterior și realocă suma. Valoarea 0 anulează încasarea păstrând istoricul. Corectarea se aplică întregii încasări. Creditul consumat, intervențiile concurente sau documentele dependente produc conflict. Diferența de sumă intră în ziua curentă. Dacă ziua curentă este închisă, se redeschide cu audit, iar raportul trebuie regenerat.
 
 Dacă serverul are o comandă procesată, dar backupul restaurat nu o conține, sincronizarea se oprește. Nu procesați din nou banii; restaurați registrul Writer corect. Erorile definitive suspendă reîncercările automate și apar în panoul declarațiilor.
 

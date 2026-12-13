@@ -179,16 +179,20 @@ export function TransactionHistoryPage({ title, category, icon, color, modalType
               <tbody className="divide-y divide-slate-100">
                 {data.map(t => {
                    const d = new Date(t.created_at);
-                   const dateFormatted = d.toLocaleDateString('ro-RO');
+                   const dateFormatted = (t.driver_cash_root && t.transaction_date
+                     ? new Date(`${t.transaction_date}T00:00:00`)
+                     : d).toLocaleDateString('ro-RO');
                    const timeFormatted = d.toLocaleTimeString('ro-RO', {hour: '2-digit', minute:'2-digit'});
                    
                    return (
                      <tr key={t.id} className="hover:bg-slate-50/50">
                        <td className="p-4 text-slate-600 font-medium">{dateFormatted}</td>
-                       <td className="p-4 text-slate-500 text-sm">{timeFormatted}</td>
+                       <td className="p-4 text-slate-500 text-sm" title={t.driver_cash_root ? d.toLocaleString('ro-RO') : undefined}>
+                         {t.driver_cash_root && 'Import '}{timeFormatted}
+                       </td>
                        <td className="p-4">
                           <div className="font-medium text-slate-800">
-                            {t.driver_recorded_at && <span className="block text-xs">Aplicație șofer · {new Date(t.driver_recorded_at).toLocaleString()}</span>}
+                            {t.driver_recorded_at && <span className="block text-xs">Aplicație șofer · {new Date(t.driver_recorded_at).toLocaleString('ro-RO', {timeZone: 'Europe/London'})}</span>}
                             {t.driver_name ? <span className="flex items-center gap-1"><Truck size={14} className="text-slate-400"/> {t.driver_name}</span> : 
                              t.employee_name ? <span className="flex items-center gap-1"><User size={14} className="text-slate-400"/> {t.employee_name}</span> : 
                              t.reference_name ? <span className="flex items-center gap-1"><User size={14} className="text-slate-400"/> {t.reference_name}</span> : 

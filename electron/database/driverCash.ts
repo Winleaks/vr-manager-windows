@@ -1,3 +1,4 @@
+import { carryDriverCashForward, driverCashCollectionDate, getOrCreateClosedDriverCashDay } from './driverCashPosting.ts';
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { recordCompanyPaymentTransaction, deletePaymentTransaction } from './repositories/billingTransactions.ts';
@@ -67,9 +68,7 @@ export function driverCashRequestMatches(stored: string, c: DriverCashCommand,un
   return before.company_id === null && (before.amount_pence === 0 || unfundedRetry) && c.company_id !== null &&
     JSON.stringify({...before, company_id:c.company_id}) === driverCashRequest(c);
 }
-export function companyPaymentDate(ms: number) {
-  return new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).format(ms);
-}
+export const companyPaymentDate = driverCashCollectionDate;
 /** Import zero-only continuity with the first financial command, never as queued work. */
 export function prepareDriverCashZeroPrefix(db: Database.Database,c: DriverCashCommand) {
   if(c.zero_prefix==null) return;
@@ -162,20 +161,30 @@ export function applyDriverCash(db: Database.Database, input: unknown, today = l
       if (Math.round(payments.reduce((s,p)=>s+p.amount,0)*100) !== c.amount_pence) throw new Error('Alocările nu corespund sumei încasate.');
       for (const p of payments) db.prepare('INSERT INTO driver_cash_allocations(root_id,operation_id,payment_id,amount) VALUES(?,?,?,?)').run(c.root_operation_id,c.operation_id,p.id,p.amount);
     }
+    const collectedAt = c.collected_at_ms ?? c.recorded_at_ms;
+    const cashDate = old ? today : companyPaymentDate(collectedAt);
+    if (cashDate > today) throw new Error('Data încasării este în viitor față de ziua de casă.');
     const difference = c.amount_pence - before;
     if (difference !== 0) {
-      const existing = db.prepare('SELECT id,is_closed FROM cash_days WHERE date=?').get(today) as any;
-      if (existing?.is_closed) {
-        db.prepare('UPDATE cash_days SET is_closed=0,closing_balance=NULL,closed_at=NULL WHERE id=?').run(existing.id);
-        db.prepare("INSERT INTO cash_day_events(cash_day_id,event_type,balance) VALUES(?,'reopen',NULL)").run(existing.id);
+      const { currentDayId } = rolloverCashDay(db, today);
+      const historical = cashDate < today;
+      const cashDayId = historical ? getOrCreateClosedDriverCashDay(db, cashDate) : currentDayId;
+      if (!historical) {
+        const reopened = db.prepare(`
+          UPDATE cash_days SET is_closed=0,closing_balance=NULL,closed_at=NULL WHERE id=? AND is_closed=1
+        `).run(cashDayId);
+        if (reopened.changes) {
+          db.prepare("INSERT INTO cash_day_events(cash_day_id,event_type,balance) VALUES(?,'reopen',NULL)").run(cashDayId);
+        }
       }
-      const day = rolloverCashDay(db,today);
-      if ((db.prepare('SELECT is_closed FROM cash_days WHERE id=?').get(day.currentDayId) as any)?.is_closed) throw new Error('Ziua de casă nu poate fi deschisă.');
-      // Keep import time for accounting; the actual collection time is stored separately.
       db.prepare(`INSERT INTO cash_transactions(cash_day_id,type,category,amount,reference_id,notes,driver_cash_root,driver_recorded_at)
-        VALUES(?,?,'driver_collection',?,?,?,?,?)`).run(day.currentDayId,difference>0?'IN':'OUT',Math.abs(difference)/100,driver.id,
-        `Aplicație șofer · ${c.store_name} · ${difference<0?'Corectare încasare':'Încasare'} · ${c.root_operation_id}`,c.root_operation_id,new Date(c.collected_at_ms??c.recorded_at_ms).toISOString());
-      db.prepare('INSERT INTO driver_cash_report_invalidations(cash_day_id) VALUES(?) ON CONFLICT(cash_day_id) DO UPDATE SET invalidated_at=CURRENT_TIMESTAMP').run(day.currentDayId);
+        VALUES(?,?,'driver_collection',?,?,?,?,?)`).run(cashDayId,difference>0?'IN':'OUT',Math.abs(difference)/100,driver.id,
+        `Aplicație șofer · ${c.store_name} · ${difference<0?'Corectare încasare':'Încasare'} · ${c.root_operation_id}`,c.root_operation_id,new Date(collectedAt).toISOString());
+      if (historical) {
+        carryDriverCashForward(db, cashDate, difference);
+      } else {
+        db.prepare('INSERT INTO driver_cash_report_invalidations(cash_day_id) VALUES(?) ON CONFLICT(cash_day_id) DO UPDATE SET invalidated_at=CURRENT_TIMESTAMP').run(cashDayId);
+      }
     }
     db.prepare(`INSERT INTO driver_cash_receipts VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(root_id) DO UPDATE SET
       latest_operation_id=excluded.latest_operation_id,revision=excluded.revision,amount_pence=excluded.amount_pence,recorded_at_ms=excluded.recorded_at_ms,

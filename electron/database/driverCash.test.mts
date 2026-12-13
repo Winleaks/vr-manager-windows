@@ -1,3 +1,4 @@
+import { getDailyCashReportSnapshot } from './dailyCashReport.ts';
 import {processDriverCashBatch} from '../integrations/driverCashProcessor.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -200,4 +201,99 @@ test('restored conflict resumes a server-accepted retry and unprocessed zero met
  await processDriverCashBatch(f.db,[firstCashAfterNo(f.command)],'writer',{current:()=>true,saveCursor:()=>{},ack:async()=>{}});
  assert.equal((f.db.prepare('SELECT count(*) AS n FROM cash_transactions').get() as any).n,1);
  assert.equal((f.db.prepare('SELECT count(*) AS n FROM payments').get() as any).n,3);f.db.close();
+});
+
+test('Writer restart processes queued receipts by collection day even out of order', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 13, 12) });
+  const { db, command } = fixture();
+  t.after(() => db.close());
+  db.exec("INSERT INTO cash_days (date, opening_balance) VALUES ('2026-12-10', 100)");
+  const incoming = [12, 13, 11, 12].map((day, index) => {
+    const root = randomUUID();
+    return {
+      ...command, operation_id: root, root_operation_id: root, sequence_id: index + 1,
+      state: 'PENDING', amount_pence: (index + 1) * 100,
+      recorded_at_ms: Date.parse(`2026-12-${day}T09:00:00Z`),
+    };
+  });
+  const acknowledgments: unknown[] = [];
+  const deps = {
+    current: () => true, verifyCompany: () => {}, saveCursor: () => {},
+    ack: async (payload: Record<string, unknown>) => { acknowledgments.push(payload.state); },
+  };
+  await processDriverCashBatch(db, incoming, 'writer', deps);
+  assert.deepEqual(acknowledgments, Array(4).fill('PROCESSED'));
+  await processDriverCashBatch(db, incoming, 'writer', deps);
+  const reports = [10, 11, 12, 13].map(day => {
+    const report = getDailyCashReportSnapshot(db, `2026-12-${day}`)!;
+    return [report.openingBalance, report.totalIn, report.balance, report.isClosed];
+  });
+  assert.deepEqual(reports, [
+    [100, 0, 100, true],
+    [100, 3, 103, true],
+    [103, 5, 108, true],
+    [108, 2, 110, false],
+  ]);
+});
+
+test('Dec 12 receipt synchronized Dec 13 updates both reports and preserves closed days', () => {
+  const { db, command } = fixture();
+  try {
+    db.exec(`
+      INSERT INTO cash_days (date, opening_balance, closing_balance, is_closed, closed_at)
+      VALUES ('2026-12-12',100,120,1,'2026-12-12 22:00:00'), ('2026-12-13',120,120,1,'2026-12-13 22:00:00');
+      INSERT INTO cash_transactions (cash_day_id, type, category, amount)
+      SELECT id, 'IN', 'other_collection', 20 FROM cash_days WHERE date='2026-12-12';
+    `);
+    const receipt = {
+      ...command,
+      amount_pence: 2555,
+      collected_at_ms: Date.parse('2026-12-12T20:20:00Z'),
+      recorded_at_ms: Date.parse('2026-12-13T06:30:00Z'),
+    };
+    const applied = applyDriverCash(db, receipt, '2026-12-13');
+    assert.deepEqual(applyDriverCash(db, receipt, '2026-12-13'), applied);
+    assert.deepEqual(db.prepare('SELECT date, opening_balance, closing_balance, is_closed, closed_at FROM cash_days ORDER BY date').all(), [
+      { date: '2026-12-12', opening_balance: 100, closing_balance: 145.55, is_closed: 1, closed_at: '2026-12-12 22:00:00' },
+      { date: '2026-12-13', opening_balance: 145.55, closing_balance: 145.55, is_closed: 1, closed_at: '2026-12-13 22:00:00' },
+    ]);
+    assert.equal(getDailyCashReportSnapshot(db, '2026-12-12')?.totalIn, 45.55);
+    assert.equal(getDailyCashReportSnapshot(db, '2026-12-13')?.totalIn, 0);
+    assert.deepEqual(db.prepare('SELECT payment_date, amount FROM payments').all(), [{ payment_date: '2026-12-12', amount: 25.55 }]);
+    assert.deepEqual(db.prepare(`
+      SELECT date FROM driver_cash_report_invalidations JOIN cash_days ON cash_day_id=id ORDER BY date
+    `).all(), [{ date: '2026-12-12' }, { date: '2026-12-13' }]);
+
+    applyDriverCash(db, {
+      ...receipt, operation_id: randomUUID(), previous_operation_id: receipt.operation_id, revision: 2, amount_pence: 1555,
+    }, '2026-12-13');
+    assert.equal(getDailyCashReportSnapshot(db, '2026-12-12')?.totalIn, 45.55);
+    const today = getDailyCashReportSnapshot(db, '2026-12-13');
+    assert.equal(today?.totalOut, 10);
+    assert.equal(today?.balance, 135.55);
+    assert.equal(today?.isClosed, false);
+  } finally {
+    db.close();
+  }
+});
+
+test('late cash creates a missing historical day using the London calendar during British Summer Time', () => {
+  const { db, command } = fixture();
+  try {
+    db.exec("INSERT INTO cash_days (date, opening_balance) VALUES ('2026-07-22', 20)");
+    applyDriverCash(db, {
+      ...command,
+      amount_pence: 1250,
+      collected_at_ms: Date.parse('2026-07-20T23:30:00Z'),
+      recorded_at_ms: Date.parse('2026-07-22T08:00:00Z'),
+    }, '2026-07-22');
+    assert.deepEqual(db.prepare('SELECT date, opening_balance, closing_balance, is_closed FROM cash_days ORDER BY date').all(), [
+      { date: '2026-07-21', opening_balance: 20, closing_balance: 32.5, is_closed: 1 },
+      { date: '2026-07-22', opening_balance: 32.5, closing_balance: null, is_closed: 0 },
+    ]);
+    assert.equal(getDailyCashReportSnapshot(db, '2026-07-21')?.totalIn, 12.5);
+    assert.equal(getDailyCashReportSnapshot(db, '2026-07-22')?.transactionCount, 0);
+  } finally {
+    db.close();
+  }
 });
