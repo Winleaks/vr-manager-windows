@@ -7,18 +7,29 @@ const code = ts.transpileModule(readFileSync(new URL('./driverCashNotifications.
 const flush=async()=>{for(let i=0;i<15;i++)await Promise.resolve();};
 function fixture() {
  const sockets:any[]=[];const timers=new Map<any,()=>void>();
- const state={error:null as any,role:'writer', wakes:0, stopped:0, acquisitions:0, invalidations:0, callback:undefined as any};
+ const state={error:null as any,role:'writer', taskHints:0, wakes:0, stopped:0, acquisitions:0, invalidations:0, callback:undefined as any};
  const lease={protocol_version:1,topic:'cash-writer:'+'a'.repeat(64),expires_at:new Date(Date.now()+900000).toISOString(),renew_after_ms:600000,url:'https://qcblxsbzopvsgohfghrv.supabase.co',api_key:'public-test-key'};
  class Socket {
-  status:any;event:any;closed=false;
+  status:any;event:any;taskEvent:any;closed=false;
   constructor(){sockets.push(this);}
   channel(topic:any,options:any){assert.equal(topic,lease.topic);assert.equal(options.config.private,true);return this;}
-  on(_:any,filter:any,cb:any){assert.equal(filter.event,'cash_changed');this.event=cb;return this;}
+  on(type:string,filter:any,cb:any){
+   assert.equal(type,'broadcast');
+   if(filter.event==='tasks_changed') this.taskEvent=cb;
+   else {assert.equal(filter.event,'cash_changed');this.event=cb;}
+   return this;
+  }
   subscribe(cb:any){this.status=cb;return this;}
   disconnect(){this.closed=true;this.status?.('CLOSED');}
  }
  const exports:any={};
  const bindings:any={
+  electron:{BrowserWindow:{getAllWindows:()=>[
+   {isDestroyed:()=>false,webContents:{send:(...args:unknown[])=>{
+    assert.deepEqual(args,['driver-tasks-changed']);state.taskHints++;
+   }}},
+   {isDestroyed:()=>true,webContents:{send:()=>assert.fail('Destroyed window notified')}},
+  ]}},
   'node:crypto':{randomUUID:()=> 'test-subscriber'},
   '@supabase/realtime-js':{RealtimeClient:Socket},
   '../database/db':{db:{},waitForDatabaseReady:async()=>{}},
@@ -58,4 +69,18 @@ test('permanent API denial waits for an explicit retry or credential change',asy
  const {api,state,sockets,timers}=fixture();state.error={retryable:false};api.startDriverCashSync();await flush();
  assert.equal(state.acquisitions,1);assert.equal(timers.size,0);assert.equal(sockets.length,0);
  state.error=null;state.callback();await flush();assert.equal(state.acquisitions,2);assert.equal(sockets.length,1);
+});
+
+test('task hints reach only live Writer windows without triggering cash import or sharing payloads',async()=>{
+ const {api,state,sockets}=fixture();api.startDriverCashSync();await flush();
+ const first=sockets[0];
+ first.status('SUBSCRIBED');
+ first.taskEvent({payload:{ignored:true}});
+ assert.equal(state.taskHints,1);assert.equal(state.wakes,1);
+ first.event();
+ assert.equal(state.taskHints,1);assert.equal(state.wakes,2);
+ state.role='viewer';first.taskEvent();
+ assert.equal(state.taskHints,1);
+ state.role='writer';first.status('CHANNEL_ERROR');first.taskEvent();
+ assert.equal(state.taskHints,1);
 });
