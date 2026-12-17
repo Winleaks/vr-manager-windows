@@ -17,9 +17,21 @@ export function PaymentStatus({task}: {task: Task}) {
   return task.cash_state && <small className={isConflict(task) ? 'dt-red' : ''}>{paymentState[task.cash_state] ?? task.cash_state}</small>;
 }
 
+function remainingPence(task: Task) {
+  if (task.kind !== 'cash' || task.amount_pence == null || ['closed', 'cancelled'].includes(task.status)) return null;
+  return Math.max(0, task.amount_pence - (task.paid_pence ?? 0));
+}
+
+export function PartialBalance({task}: {task: Task}) {
+  const remaining = remainingPence(task);
+  if (!remaining || !task.paid_pence) return null;
+  return <small><b className="text-amber-800">Rămas de încasat · {pounds(remaining)}</b></small>;
+}
+
 export function TaskDetails({task, names, history, edit}: {
   task: Task; names: Map<string, string>; history: TaskEvent[]; edit: (editor: Editor) => void;
 }) {
+  const remaining = remainingPence(task);
   const timeline = history.filter(event => event.task_id === task.id);
   return <aside className="dt-panel p-5 space-y-4" aria-label="Detalii cerere">
     <header>
@@ -36,6 +48,9 @@ export function TaskDetails({task, names, history, edit}: {
       <dl className="dt-facts">
         <dt>Solicitat</dt><dd>{task.amount_pence == null ? 'Fără sumă fixă' : pounds(task.amount_pence)}</dd>
         <dt>Încasat</dt><dd>{pounds(task.paid_pence ?? 0)}</dd>
+        {remaining != null && <>
+          <dt><b>Rămas de încasat</b></dt><dd><b>{pounds(remaining)}</b></dd>
+        </>}
         {task.independent_pence != null && <>
           <dt>Separat de livrare</dt><dd>{pounds(task.independent_pence)}</dd>
         </>}

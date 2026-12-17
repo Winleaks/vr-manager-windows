@@ -23,7 +23,7 @@ const stores = ['Nord','Sud'].map((name,i) => ({
 const base = {created_at:'2026-12-16T18:20:00Z',title:'Plată',store_id:'s0',store_name:'Nord',amount_pence:4000,driver_id:'d1',day:'2026-12-16',kind:'cash',schedule:'date',version:3};
 const snapshot = {
   drivers, stores,
-  tasks:[{...base,id:'active',status:'open'}, {...base,id:'review',status:'review',paid_pence:1000,reason:'Sumă parțială',cash_state:'CONFLICT'}],
+  tasks:[{...base,id:'active',status:'open'}, {...base,id:'review',status:'review',amount_pence:12000,paid_pence:8000,reason:'Sumă parțială',cash_state:'CONFLICT'}],
   rules:[{...base,id:'r1',schedule:'weekly',weekdays:[1],enabled:true,blocked:true}],
   history:[{task_id:'review',event:'received',at:base.created_at}],
 };
@@ -92,10 +92,13 @@ async function test() {
   await click('De verificat');
   screen.getByText('Verifică declarația în Daily Cash');
   screen.getByText('Primită pe telefon');
+  screen.getByText('Rămas de încasat · £40.00');
+  const details = within(screen.getByLabelText('Detalii cerere'));
+  for (const label of ['Solicitat','£120.00','Încasat','£80.00','Rămas de încasat','£40.00','Sumă parțială']) details.getByText(label);
   await click('Reprogramează');
   await click('Reprogramează cererea', dialog());
   await saved();
-  assert.equal(commands[3].amount_pence,3000);
+  assert.equal(commands[3].amount_pence,4000);
   assert.equal(commands[3].version,3);
   await click('Reguli recurente');
   await click('Suspendă');

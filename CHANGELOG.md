@@ -1,3 +1,8 @@
+### VR - Hub Management v0.1.162
+
+- În Șoferi, la încasările parțiale vezi suma rămasă de încasat atât în listă, cât și în detaliile cererii.
+- Cererile fără o sumă stabilită apar cu mențiunea „Fără sumă fixă”.
+
 ### VR - Hub Management v0.1.161
 
 - Pe calculatorul principal, poți deschide noul modul Șoferi din Hub sau Daily Cash.

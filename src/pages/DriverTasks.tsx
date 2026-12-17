@@ -9,7 +9,7 @@ import {
   address, isActive, kinds, matches, needsReview, pounds, schedules, stamp, statuses, today, weekdays,
   type Task, type TaskSnapshot,
 } from '../shared/driverTasks';
-import { PaymentStatus, TaskDetails } from './driverTasks/TaskDetails';
+import { PartialBalance, PaymentStatus, TaskDetails } from './driverTasks/TaskDetails';
 import { TaskDialog, type Editor } from './driverTasks/TaskDialog';
 import './driverTasks/styles.css';
 
@@ -236,7 +236,8 @@ export function DriverTasks() {
                   {tab === 'history' && <small>{stamp(t.created_at)}</small>}</span>
                 <span>{names.get(t.driver_id ?? '') ?? 'Nealocată'}<small>{t.opened_at ? 'Deschisă' : t.received_at ? 'Primită' : 'Fără confirmare'}</small></span>
                 <span><b className={needsReview(t) ? 'text-amber-800' : ''}>{statuses[t.status]}</b>
-                  {t.kind === 'cash' && <small>{pounds(t.paid_pence ?? 0)}{t.amount_pence != null && ' / ' + pounds(t.amount_pence)}</small>}
+                  {t.kind === 'cash' && <small>{pounds(t.paid_pence ?? 0)}{t.amount_pence != null ? ' / ' + pounds(t.amount_pence) : ' · Fără sumă fixă'}</small>}
+                  <PartialBalance task={t}/>
                   <PaymentStatus task={t}/></span>
                 <ChevronRight size={16}/>
               </button>)}
