@@ -8,6 +8,7 @@ import Production from './pages/Production';
 import StockMovements from './pages/StockMovements';
 
 import Dashboard from './pages/Dashboard';
+import { DriverTasks } from './pages/DriverTasks';
 import { Hub } from './pages/Hub';
 import { Settings as SettingsPage } from './pages/Settings';
 import { SettingsLayout } from './pages/SettingsLayout';
@@ -94,6 +95,7 @@ export default function App() {
       <HashRouter>
         <Routes>
           <Route path="/" element={<Hub />} />
+          <Route path="/soferi" element={<DriverTasks />} />
           <Route path="/setari" element={<SettingsPage />} />
           <Route path="/setari/*" element={<SettingsLayout />}>
             <Route path="sistem" element={<SettingsSystem />} />

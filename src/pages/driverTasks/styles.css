@@ -1,0 +1,87 @@
+.driver-tasks {
+  --line: #dbe3ed;
+  --primary: #0e6574;
+  overflow-wrap: anywhere;
+  font-size: 1rem;
+}
+.driver-tasks .dt-wrap {width: min(96%, 102rem); margin-inline: auto;}
+.driver-tasks .dt-panel, .driver-tasks .dt-rows {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: .95rem;
+  box-shadow: 0 2px 4px #0f172a04;
+}
+.driver-tasks small {display:block; font-size: .9rem; line-height: 1.5; color: #506078; font-weight: 400;}
+.driver-tasks :is(button, select, input:not([type=checkbox]), textarea, .dt-search) {
+  border-radius: .62rem;
+  border: 1px solid #c8d4df;
+  background: white;
+  color: #24364b;
+  padding: .65rem .88rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.driver-tasks button {
+  cursor: pointer;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:.5rem;
+  font-weight:600;
+}
+.driver-tasks button:hover {background: #f0f7fa; border-color: #89a8b6;}
+.driver-tasks button:disabled {cursor: wait; opacity:.65;}
+.driver-tasks button[aria-pressed=true] {background:#ddf4f6; border-color:#4897a4; color:#075563;}
+.driver-tasks button.dt-primary {background: var(--primary); border-color: var(--primary); color:white;}
+.driver-tasks button.dt-primary:hover {background:#155263;}
+.driver-tasks button.dt-danger {background:#be123c; border-color:#be123c; color:white;}
+.driver-tasks .dt-red {color:#b4203a;}
+.driver-tasks :focus-visible {outline:3px solid #0ea5e9; outline-offset:1px;}
+.driver-tasks .dt-search {display:flex; align-items:center; gap:.5rem; color:#52637b; padding-block:0;}
+.driver-tasks .dt-search input[type=search] {border:0; flex:1; padding-inline:.25rem;}
+.driver-tasks input[type=checkbox] {accent-color:var(--primary); width:1.2rem; height:1.2rem; flex:none;}
+.driver-tasks .dt-rows > * + * {border-top:1px solid var(--line);}
+.driver-tasks .dt-rows > button.dt-task {
+  width:100%;
+  display:grid;
+  grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr) auto;
+  gap:1rem;
+  text-align:left;
+  font-weight:500;
+  padding:1rem;
+  border:0;
+  border-bottom:1px solid var(--line);
+  border-radius:0;
+}
+.driver-tasks button.dt-task[aria-pressed=true] {box-shadow:inset .25rem 0 0 var(--primary); background:#f0fbfc;}
+.driver-tasks .dt-facts {display:grid; grid-template-columns:auto 1fr; gap:.45rem 1rem;}
+.driver-tasks dt {color:#465870;}
+.driver-tasks dd {text-align:right; font-weight:600;}
+.driver-tasks dialog {
+  margin:auto;
+  width:min(62rem,94vw);
+  max-height:94vh;
+  color:#0f172a;
+  border-radius:1rem;
+  box-shadow:0 24px 75px #1023383d;
+}
+.driver-tasks dialog::backdrop {background:#0f172a85;}
+.driver-tasks dialog label:not(.flex,.dt-search) {display:block; font-weight:600;}
+.driver-tasks dialog label > :is(input:not([type=checkbox],[type=search]),select,textarea) {
+  display:block;
+  margin-top:.35rem;
+  font-weight:400;
+}
+.driver-tasks textarea {width:100%;resize:vertical;}
+.driver-tasks dialog fieldset {min-width:0;}
+.driver-tasks dialog select {max-width:20rem;}
+@media (min-width: 980px) and (max-width: 1279px) {
+  .driver-tasks .dt-results {grid-template-columns:minmax(0,1fr) 23rem;}
+}
+@media (max-width: 979px) {
+  .driver-tasks .dt-results .dt-rows {max-height:35vh;}
+}
+.driver-tasks dialog .dt-dialog-scroll {overflow-y:auto; min-height:0; padding:1.2rem;}
+.driver-tasks dialog :is(header,footer) {flex-shrink:0; background:white;}
+.driver-tasks dialog .dt-search {padding-block:0;}
+.driver-tasks dialog .dt-rows {scroll-padding-block:.35rem;}

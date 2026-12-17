@@ -2,6 +2,7 @@ import { notify } from '../utils/feedback';
 import React, { useState, useEffect, useRef } from 'react';
 import { Routes, Route, Link, useLocation, Navigate } from 'react-router-dom';
 import {
+  Truck,
   Banknote,
   Settings,
   LayoutDashboard,
@@ -18,6 +19,10 @@ import { useCashStore } from '../store/cashStore';
 import { NumericInput } from '../components/NumericInput';
 
 function DailyCashSidebar() {
+  const [writer, setWriter] = useState(false);
+  useEffect(() => {
+    api.system.getDeviceRole().then(state => setWriter(state.role === 'writer')).catch(() => {});
+  }, []);
   const location = useLocation();
   const isActive = (path: string) => location.pathname === path;
 
@@ -182,6 +187,10 @@ function DailyCashSidebar() {
               Dashboard
             </Link>
 
+            {writer && <Link to="/soferi" className="flex items-center gap-3 p-3 rounded-lg font-medium text-slate-300 hover:bg-slate-800 hover:text-white">
+              <Truck size={20} />
+              Șoferi · Cereri și sarcini
+            </Link>}
             <Link to="/daily-cash/incasari" className={`flex items-center gap-3 p-3 rounded-lg font-medium transition-colors ${isActive('/daily-cash/incasari') ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'}`}>
               <PlusCircle size={20} />
               Încasări (Șoferi / Alte surse)

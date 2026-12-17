@@ -1,3 +1,8 @@
+### VR - Hub Management v0.1.161
+
+- Pe calculatorul principal, poți deschide noul modul Șoferi din Hub sau Daily Cash.
+- Panoul pregătește cererile de încasare, sarcinile și anunțurile. Trimiterea devine disponibilă după activarea serviciului și configurarea telefoanelor compatibile. Această actualizare este doar pentru Windows.
+
 ### VR - Hub Management v0.1.160
 
 - Daily Cash folosește data încasării și când șoferul a declarat inițial zero. La pornire, Writer-ul verifică și aceste încasări din 12 decembrie sincronizate pe 13 și corectează data după backup.

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   Package, 
+  Truck,
   Banknote, 
   TrendingUp, 
   Wallet, 
@@ -35,6 +36,16 @@ const modules = [
     hoverColor: 'hover:bg-emerald-600',
     active: true,
     path: '/daily-cash/dashboard'
+  },
+  {
+    id: 'soferi',
+    title: 'Șoferi',
+    description: 'Cereri de încasare, sarcini, anunțuri și confirmări din teren.',
+    icon: Truck,
+    color: 'bg-cyan-700',
+    hoverColor: 'hover:bg-cyan-800',
+    active: true,
+    path: '/soferi'
   },
   {
     id: 'facturare',
@@ -96,12 +107,14 @@ const modules = [
 
 export function Hub() {
   const navigate = useNavigate();
+  const [writer, setWriter] = useState(false);
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState<string>('0.1.70');
 
   useEffect(() => {
     fetchLastBackup();
     fetchAppVersion();
+    api.system.getDeviceRole().then(state => setWriter(state.role === 'writer')).catch(() => {});
     const unsubscribe = api.system.onBackupCompleted(() => {
       fetchLastBackup();
     });
@@ -153,9 +166,12 @@ export function Hub() {
         </header>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-          {modules.map((mod) => (
+          {modules.filter(mod => writer || mod.id !== 'soferi').map((mod) => (
             <div
               key={mod.id}
+              role={mod.active ? 'link' : undefined}
+              tabIndex={mod.active ? 0 : undefined}
+              onKeyDown={event => { if (event.key === 'Enter' && mod.active && mod.path) navigate(mod.path); }}
               onClick={() => mod.active && mod.path && navigate(mod.path)}
               className={`relative overflow-hidden rounded-2xl p-6 transition-all duration-300 ${
                 mod.active 

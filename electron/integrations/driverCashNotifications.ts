@@ -1,3 +1,4 @@
+import { BrowserWindow } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { RealtimeClient } from '@supabase/realtime-js';
 import { db, waitForDatabaseReady } from '../database/db';
@@ -58,6 +59,12 @@ export function startDriverCashSync() {
       });
       socket = active;
       active.channel(lease.topic, {config: {private: true, broadcast: {self: false}}})
+        .on('broadcast', {event: 'tasks_changed'}, () => {
+          if (!current() || socket !== active) return;
+          for (const window of BrowserWindow.getAllWindows()) {
+            if (!window.isDestroyed()) window.webContents.send('driver-tasks-changed');
+          }
+        })
         .on('broadcast', {event: 'cash_changed'}, () => { if (current()) queue.wake(); })
         .subscribe(status => {
           if (!current() || socket !== active) return;

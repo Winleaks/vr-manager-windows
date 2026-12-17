@@ -1,3 +1,4 @@
+import { validateDriverTasks, ensureDriverTasksSuccess } from "./driverTasks.ts";
 import {
   createClient,
   type SupabaseClient,
@@ -241,6 +242,17 @@ const actions: Record<string, ActionDefinition> = {
   "pastry.post": {
     methods:new Set(["POST"]),scope:"billing:write",mutates:true,
     handler: (payload,{credential}) => officePastry("post",payload,credential),
+  },
+  "driver_tasks": {
+    methods: new Set(["POST"]), scope: "billing:write", mutates: true,
+    handler: async (payload) => {
+      const { data, error } = await supabaseAdmin.rpc("hub_driver_tasks", {
+        p_source: payload.source_id,
+        p_command: payload.command,
+      });
+      ensureDriverTasksSuccess(error);
+      return data;
+    },
   },
   "driver.cash.subscribe": {
     methods: new Set(["POST"]), scope: "billing:write", mutates: false,
@@ -831,7 +843,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
     await enforceRateLimit(credential);
 
     let requestHash: string | undefined;
-    if (definition.mutates) {
+    const mutates = action === "driver_tasks"
+      ? validateDriverTasks(payload, credential.id, Deno.env.get("EXTERNAL_API_BILLING_WRITER_CREDENTIAL_ID"))
+      : definition.mutates;
+    if (mutates) {
       const idempotencyKey = requireIdempotencyKey(req.headers);
       idempotencyKeyHash = await sha256(
         `${credential.id}:${idempotencyKey}`,
@@ -863,7 +878,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       body: { success: true, data },
     };
 
-    if (definition.mutates && idempotencyKeyHash && requestHash) {
+    if (mutates && idempotencyKeyHash && requestHash) {
       await saveIdempotentResponse(
         credential.id,
         idempotencyKeyHash,

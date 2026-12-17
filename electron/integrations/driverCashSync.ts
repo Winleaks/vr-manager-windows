@@ -23,7 +23,7 @@ export function syncDriverCash() {
   running = (async()=>{do {requested=false;await run();} while(requested);})().finally(()=>{running=undefined;setDriverCashPriority(false);});
   return running;
 }
-function sourceId() {
+export function sourceId() {
   const row = db.prepare('SELECT source_id FROM billing_publication_identity WHERE id=1').get() as {source_id:string}|undefined;
   if (!row) throw new Error('Identitatea Writer nu este configurată.');
   return row.source_id;

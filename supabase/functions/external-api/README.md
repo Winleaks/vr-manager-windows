@@ -103,3 +103,21 @@ repository. Reconcile actual Writer cash, register allocations/credit and portal
 publication per root after installation; server acknowledgment alone is not proof
 of client balance publication. Retain the additive v2 functions on rollback; stop
 affected synchronization rather than restoring an old database over new cash.
+
+### Driver requests on Writer
+
+The `driver_tasks` POST action uses the existing `billing:write` scope and the exact configured `EXTERNAL_API_BILLING_WRITER_CREDENTIAL_ID`. The desktop process reads the local publication source ID. The service-only `hub_driver_tasks(p_source, p_command)` function also checks the database Writer binding and the feature control. Apply the matching Baker schema before enabling the feature.
+
+- The envelope is `{action:"driver_tasks", source_id, command}`. A snapshot accepts an optional London date for store assignments. It bypasses the replay cache. The visible page refreshes on private tasks_changed hints, on reconnect and every 60 seconds as a fallback.
+- Mutations use a stable UUID for both `command.operation_id` and `Idempotency-Key`. Retry the same payload if the outcome is unknown. A new operation can create another request. The server enforces version checks on task changes. Creating a request never records cash.
+- With the feature disabled, the new module shows a connection or configuration warning. Existing Daily Cash remains separate. Keep the schema and history when rolling back the desktop or the API.
+
+Run the focused tests from the management project root:
+
+```sh
+node --experimental-strip-types --test electron/device/viewerPolicy.test.mts electron/integrations/driverTasks.test.mts
+node_modules/.bin/vite build
+NODE_PATH=../driver-source/node_modules node scripts/testDriverTasksUI.cjs
+```
+
+The last command uses the sibling project's jsdom and Testing Library packages. It exercises the compiled renderer with synthetic IPC and no real deliveries. It does not cover native Electron dialogs, Windows packaging, database policies, or notification delivery.

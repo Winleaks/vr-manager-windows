@@ -1,7 +1,9 @@
 import {flushPastrySales} from '../integrations/pastryReport';
 import { driverCollectionsReport } from '../database/driverCollections';
 import {db} from '../database/db';
-import {correctHubDriverCash,driverCashStatus,retryDriverCashConflict,resumeDriverCashSync,discardRejectedDriverCashOffice,resolveDriverCashReview,wakeDriverCashSync} from '../integrations/driverCashSync';
+import { runTaskCommand } from '../integrations/driverTasks';
+import { createVrBakerClient } from '../integrations/vrBakerIntegration';
+import {sourceId,correctHubDriverCash,driverCashStatus,retryDriverCashConflict,resumeDriverCashSync,discardRejectedDriverCashOffice,resolveDriverCashReview,wakeDriverCashSync} from '../integrations/driverCashSync';
 import { app, shell } from 'electron';
 import { driverRepo } from '../database/repositories/driverRepo';
 import { employeeRepo } from '../database/repositories/employeeRepo';
@@ -42,6 +44,10 @@ export function registerDailyCashHandlers() {
     return employeeRepo.toggleActive(id, isActive);
   });
 
+  handleTrustedIpc('driver-tasks', (_e, command) => {
+    const connection = db;
+    return runTaskCommand(command, () => getDeviceRole() === 'writer' && connection === db, sourceId, createVrBakerClient);
+  });
   handleTrustedIpc('driver-cash-status', () => driverCashStatus());
   handleTrustedIpc('driver-cash-correct', (_e, data) => correctHubDriverCash(data.rootId,data.amount,data.expectedRevision));
   handleTrustedIpc('driver-cash-retry', (_e, operationId) => retryDriverCashConflict(operationId));

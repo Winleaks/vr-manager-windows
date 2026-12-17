@@ -102,6 +102,13 @@ export const desktopApi = {
     update: (data: any) => ipcRenderer.invoke('update-employee', data),
     toggleActive: (id: number, isActive: boolean) => ipcRenderer.invoke('toggle-employee', id, isActive),
   },
+  driverTasks: {
+    onChanged: (callback: () => void) => subscribe('driver-tasks-changed', callback),
+    snapshot: (day?: string): Promise<import('../src/shared/driverTasks').TaskSnapshot> =>
+      ipcRenderer.invoke('driver-tasks', {action: 'snapshot', day}),
+    submit: (command: Exclude<import('../src/shared/driverTasks').TaskCommand, {action: 'snapshot'}>): Promise<{ok:true}> =>
+      ipcRenderer.invoke('driver-tasks', command),
+  },
   dailyCash: {
     getDriverCollectionsReport: (start: string, end: string, driverId: number): Promise<import('../src/shared/driverCollections').DriverCollectionsReport> => ipcRenderer.invoke('get-driver-collections-report', start, end, driverId),
     getDriverCashStatus: () => ipcRenderer.invoke('driver-cash-status'),
