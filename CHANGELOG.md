@@ -1,3 +1,8 @@
+### VR - Hub Management v0.1.163
+
+- Modulul Șoferi folosește acum meniul lateral și stilul vizual din Daily Cash și Facturare.
+- În ferestre înguste, detaliile apar sub listă. Suma rămasă de încasat rămâne vizibilă pe rândul magazinului.
+
 ### VR - Hub Management v0.1.162
 
 - În Șoferi, la încasările parțiale vezi suma rămasă de încasat atât în listă, cât și în detaliile cererii.

@@ -271,7 +271,7 @@ export function TaskDialog({editor, data, dismiss, saved, refresh}: {
       </fieldset></div>
       <footer className="border-t border-slate-200 p-4 space-y-3">
         {(changed || error) && <p role="alert" className="text-red-800">{changed ? 'Starea s-a schimbat. Închide fereastra și verifică lista actualizată.' : error}</p>}
-        <div className="flex items-center justify-end gap-3">
+        <div className="flex flex-wrap items-center justify-end gap-3">
           {action === 'create' && <b className="mr-auto">{cash ? (Object.keys(selected).length === 1 ? '1 magazin' : Object.keys(selected).length + ' magazine') : (drivers.length === 1 ? '1 șofer' : drivers.length + ' șoferi')}</b>}
           <button type="button" disabled={busy} onClick={() => preview ? setPreview(undefined) : dismiss()}>{preview ? 'Înapoi' : 'Renunță'}</button>
           <button className={action === 'cancel' ? 'dt-danger' : 'dt-primary'} disabled={busy || changed || (dated && !stores)}>

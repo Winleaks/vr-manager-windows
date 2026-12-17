@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle, ArrowLeft, Banknote, CalendarDays, CheckCheck, ChevronRight, CircleDashed,
-  MessageSquarePlus, Pause, Pencil, Play, RefreshCw, Search, Truck,
+  History, LayoutDashboard, Repeat, MessageSquarePlus, Pause, Pencil, Play, RefreshCw, Search, Truck,
 } from 'lucide-react';
 import { api } from '../shared/api';
 import {
@@ -152,101 +152,116 @@ export function DriverTasks() {
     void refresh();
   }
 
-  return <main className="driver-tasks min-h-screen bg-slate-50 text-slate-900">
-    <header className="bg-slate-900 text-white">
-      <div className="dt-wrap py-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-5">
-          <Link to="/" className="flex items-center gap-2 text-slate-200 hover:text-white"><ArrowLeft size={18}/>Hub</Link>
-          <h1 className="flex items-center gap-3 border-l pl-5 border-slate-700 text-2xl"><Truck className="text-cyan-300"/>Șoferi</h1>
-        </div>
-        <div className="flex items-center gap-4">
-          {!!timestamp && !denied && <span className="text-sm text-slate-200">Ultima actualizare · {timestamp}</span>}
-          <button disabled={loading} onClick={() => void refresh()}><RefreshCw size={16} className={loading ? 'animate-spin' : ''}/>Actualizează</button>
-        </div>
+  const icons = { active: LayoutDashboard, review: AlertCircle, rules: Repeat, history: History };
+  return <div className="driver-tasks flex bg-slate-50 overflow-hidden font-sans">
+    <aside className="dt-sidebar w-64 shrink-0 bg-slate-900 text-white flex flex-col shadow-xl z-10 relative">
+      <div className="p-6 text-xl font-bold border-b border-slate-800 flex items-center gap-3">
+        <div className="w-8 h-8 bg-cyan-600 rounded-lg flex items-center justify-center"><Truck size={18}/></div>
+        Șoferi
       </div>
-    </header>
-    <div className="dt-wrap py-6 space-y-5">
-      {denied ? <p role="alert" className="dt-panel p-6">Modulul Șoferi este disponibil doar pe calculatorul Writer autorizat.</p>
-        : error && <p role="alert" className="p-4 bg-amber-50 border border-amber-200 text-amber-950 rounded-lg">
-          {error} {data && 'Datele afișate pot fi vechi.'}</p>}
-      {!data && loading && <p role="status">Se încarcă sarcinile și alocările…</p>}
-      {data && <>
-        <div className="flex justify-between gap-4 flex-wrap items-center">
-          <h2>Activitate șoferi</h2>
-          <div className="flex gap-3 flex-wrap">
-            <button onClick={() => edit({action: 'create', kind: 'task'})}><MessageSquarePlus size={18}/>Mesaj nou</button>
-            <button className="dt-primary" onClick={() => edit({action: 'create', kind: 'cash'})}><Banknote size={18}/>Cere încasare</button>
-          </div>
-        </div>
-        {success && <p role="status" className="p-3 rounded-lg bg-emerald-50 text-emerald-900">{success}</p>}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          {cards.map(card => <div key={card.label} className="dt-panel p-4">
-            <div className={'flex items-center justify-between gap-2 font-semibold ' + card.color}>{card.label}<card.icon size={19}/></div>
-            <div className="text-3xl font-bold mt-2 tabular-nums">{card.count}</div>
-            <small>{card.hint}</small>
-          </div>)}
-        </div>
-        <nav className="flex gap-2 flex-wrap" aria-label="Liste de sarcini">
-          {(Object.keys(tabs) as Tab[]).map(key =>
-            <button key={key} aria-pressed={tab === key} onClick={() => switchTab(key)}>{tabs[key]}</button>)}
-        </nav>
-        <div className="flex gap-2 flex-wrap">
-          <label className="dt-search min-w-52 flex-1"><Search size={17}/><input value={query} type="search" aria-label="Caută în listă"
-            placeholder="Caută după magazin, șofer, adresă sau text…" onChange={e => setQuery(e.target.value)}/></label>
-          {tab !== 'rules' && <>
-            <select aria-label="Filtrează după tip" value={kind} onChange={e => setKind(e.target.value)}>
-              <option value="">Toate tipurile</option>
-              {Object.entries(kinds).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-            </select>
-            <select aria-label="Filtrează după șofer" value={driver} onChange={e => setDriver(e.target.value)}>
-              <option value="">Toți șoferii</option><option value="-">Fără șofer</option>
-              {[...names].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-            </select>
-            <input type="date" aria-label="Ziua programată sau a creării" title="Ziua programată sau a creării" value={day} onChange={e => setDay(e.target.value)}/>
-          </>}
-          {(query || kind || driver || day) && <button onClick={() => switchTab(tab)}>Șterge filtrele</button>}
-        </div>
-        {tab === 'rules' ? <div className="dt-rows">
-          {!rules.length && <p className="p-8 text-center">Nu există reguli pentru selecția curentă.</p>}
-          {rules.map(rule => {
-            const s = stores.get(rule.store_id);
-            return <div className="flex flex-wrap items-center gap-4 p-4" key={rule.id}>
-              <div className="flex-1 min-w-44"><b>{s?.name ?? 'Magazin indisponibil'}</b><small>{s && address(s)}</small>
-                <span>{rule.title}</span><small>{rule.note}</small></div>
-              <div className="flex-1 min-w-40">{schedules[rule.schedule]}
-                <small>{rule.weekdays?.map(n => weekdays[n - 1]).join(', ')}</small>
-                <b>{rule.amount_pence == null ? 'Fără sumă fixă' : pounds(rule.amount_pence)}</b>
-              </div>
-              <div className="w-40"><b>{rule.enabled ? 'Activă' : 'Suspendată'}</b>
-                {rule.blocked && <small className="dt-red">Blocată până la verificare</small>}</div>
-              <div className="flex flex-wrap gap-2">
-                <button onClick={() => edit({action: 'rule_edit', rule})}><Pencil size={15}/>Modifică</button>
-                <button onClick={() => edit({action: 'toggle', rule})}>{rule.enabled ? <Pause size={15}/> : <Play size={15}/>}{rule.enabled ? 'Suspendă' : 'Reactivează'}</button>
-              </div>
-            </div>;
-          })}
-        </div> : <>
-          <p className="text-slate-600 text-sm">{visible.length === 1 ? '1 rezultat' : visible.length + ' rezultate'}{tab === 'history' && ' · Ultimele 30 de zile și toate cererile în curs'}</p>
-          <div className="dt-results grid xl:grid-cols-[minmax(0,1fr)_26rem] gap-4 items-start">
-            <div className="dt-rows max-h-[58vh] overflow-auto">
-              {!visible.length && <p className="text-center p-10">{tab === 'review' ? 'Nicio cerere de verificat.' : 'Nicio cerere pentru selecția curentă.'}</p>}
-              {visible.map(t => <button key={t.id} className="dt-task" aria-pressed={focus?.id === t.id} onClick={() => setSelected(t.id)}>
-                <span><small>{kinds[t.kind]} · {t.day?.split('-').reverse().join('.') ?? schedules[t.schedule]}</small>
-                  <b>{t.store_name || t.title}</b><small className="line-clamp-2">{t.store_name ? address(t) : t.note}</small>
-                  {tab === 'history' && <small>{stamp(t.created_at)}</small>}</span>
-                <span>{names.get(t.driver_id ?? '') ?? 'Nealocată'}<small>{t.opened_at ? 'Deschisă' : t.received_at ? 'Primită' : 'Fără confirmare'}</small></span>
-                <span><b className={needsReview(t) ? 'text-amber-800' : ''}>{statuses[t.status]}</b>
-                  {t.kind === 'cash' && <small>{pounds(t.paid_pence ?? 0)}{t.amount_pence != null ? ' / ' + pounds(t.amount_pence) : ' · Fără sumă fixă'}</small>}
-                  <PartialBalance task={t}/>
-                  <PaymentStatus task={t}/></span>
-                <ChevronRight size={16}/>
-              </button>)}
+      <nav className="flex-1 p-4 space-y-1 overflow-y-auto" aria-label="Activitate șoferi">
+        <Link to="/" className="flex items-center gap-3 p-3 rounded-lg font-medium text-slate-400 hover:text-white hover:bg-slate-800 transition-colors mb-4">
+          <ArrowLeft size={20}/> Înapoi la Hub
+        </Link>
+        {data && (Object.keys(tabs) as Tab[]).map(key => {
+          const Icon = icons[key];
+          return <button key={key} aria-pressed={tab === key} onClick={() => switchTab(key)}
+            className={`w-full flex items-center gap-3 p-3 rounded-lg font-medium transition-colors ${tab === key ? 'bg-cyan-700 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'}`}>
+            <Icon size={20}/>{tabs[key]}
+            {key === 'review' && review.length > 0 && <span aria-hidden="true" className="ml-auto bg-amber-100 text-amber-900 rounded-full px-2 text-sm">{review.length}</span>}
+          </button>;
+        })}
+      </nav>
+    </aside>
+    <main className="dt-content min-h-0 min-w-0 flex-1 overflow-y-auto text-slate-900">
+      <div className="p-4 lg:p-8 max-w-7xl mx-auto space-y-6">
+        <header className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-wrap gap-4 items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 rounded-xl bg-cyan-100 text-cyan-700 flex items-center justify-center"><Truck size={24}/></div>
+            <div>
+              <h1 className="text-2xl font-bold text-slate-800">Activitate șoferi</h1>
+              {!!timestamp && !denied && <p className="text-sm text-slate-500">Ultima actualizare · {timestamp}</p>}
             </div>
-            {focus && <TaskDetails task={focus} names={names} history={data.history} edit={edit}/>}
           </div>
+          <div className="flex gap-2 flex-wrap">
+            <button disabled={loading} onClick={() => void refresh()}><RefreshCw size={16} className={loading ? 'animate-spin' : ''}/>Actualizează</button>
+            {data && <>
+              <button onClick={() => edit({action: 'create', kind: 'task'})}><MessageSquarePlus size={18}/>Mesaj nou</button>
+              <button className="dt-primary" onClick={() => edit({action: 'create', kind: 'cash'})}><Banknote size={18}/>Cere încasare</button>
+            </>}
+          </div>
+        </header>
+        {denied ? <p role="alert" className="dt-panel p-6">Modulul Șoferi este disponibil doar pe calculatorul Writer autorizat.</p>
+          : error && <p role="alert" className="p-4 bg-amber-50 border border-amber-200 text-amber-950 rounded-lg">
+            {error} {data && 'Datele afișate pot fi vechi.'}</p>}
+        {!data && loading && <p role="status">Se încarcă notificările și alocările…</p>}
+        {data && <>
+          {success && <p role="status" className="p-3 rounded-lg bg-emerald-50 text-emerald-900">{success}</p>}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            {cards.map(card => <div key={card.label} className="dt-panel p-5">
+              <div className={'flex items-center justify-between gap-2 text-sm font-medium ' + card.color}>{card.label}<card.icon size={19}/></div>
+              <div className="text-2xl text-slate-800 font-bold mt-2 tabular-nums">{card.count}</div>
+              <small>{card.hint}</small>
+            </div>)}
+          </div>
+          <div className="dt-panel p-4 flex gap-2 flex-wrap">
+            <label className="dt-search min-w-52 flex-1"><Search size={17}/><input value={query} type="search" aria-label="Caută în listă"
+              placeholder="Caută după magazin, șofer, adresă sau text…" onChange={e => setQuery(e.target.value)}/></label>
+            {tab !== 'rules' && <>
+              <select aria-label="Filtrează după tip" value={kind} onChange={e => setKind(e.target.value)}>
+                <option value="">Toate tipurile</option>
+                {Object.entries(kinds).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+              </select>
+              <select aria-label="Filtrează după șofer" value={driver} onChange={e => setDriver(e.target.value)}>
+                <option value="">Toți șoferii</option><option value="-">Fără șofer</option>
+                {[...names].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+              <input type="date" aria-label="Ziua programată sau a creării" title="Ziua programată sau a creării" value={day} onChange={e => setDay(e.target.value)}/>
+            </>}
+            {(query || kind || driver || day) && <button onClick={() => switchTab(tab)}>Șterge filtrele</button>}
+          </div>
+          {tab === 'rules' ? <div className="dt-rows">
+            {!rules.length && <p className="p-8 text-center">Nu există reguli pentru selecția curentă.</p>}
+            {rules.map(rule => {
+              const s = stores.get(rule.store_id);
+              return <div className="flex flex-wrap items-center gap-4 p-4" key={rule.id}>
+                <div className="flex-1 min-w-44"><b>{s?.name ?? 'Magazin indisponibil'}</b><small>{s && address(s)}</small>
+                  <span>{rule.title}</span><small>{rule.note}</small></div>
+                <div className="flex-1 min-w-40">{schedules[rule.schedule]}
+                  <small>{rule.weekdays?.map(n => weekdays[n - 1]).join(', ')}</small>
+                  <b>{rule.amount_pence == null ? 'Fără sumă fixă' : pounds(rule.amount_pence)}</b>
+                </div>
+                <div className="w-40"><b>{rule.enabled ? 'Activă' : 'Suspendată'}</b>
+                  {rule.blocked && <small className="dt-red">Blocată până la verificare</small>}</div>
+                <div className="flex flex-wrap gap-2">
+                  <button onClick={() => edit({action: 'rule_edit', rule})}><Pencil size={15}/>Modifică</button>
+                  <button onClick={() => edit({action: 'toggle', rule})}>{rule.enabled ? <Pause size={15}/> : <Play size={15}/>}{rule.enabled ? 'Suspendă' : 'Reactivează'}</button>
+                </div>
+              </div>;
+            })}
+          </div> : <>
+            <p className="text-slate-600 text-sm">{visible.length === 1 ? '1 rezultat' : visible.length + ' rezultate'}{tab === 'history' && ' · Ultimele 30 de zile și toate cererile în curs'}</p>
+            <div className="dt-results grid gap-4 items-start">
+              <div className="dt-rows max-h-[58vh] overflow-auto">
+                {!visible.length && <p className="text-center p-10">{tab === 'review' ? 'Nicio cerere de verificat.' : 'Nicio cerere pentru selecția curentă.'}</p>}
+                {visible.map(t => <button key={t.id} className="dt-task" aria-pressed={focus?.id === t.id} onClick={() => setSelected(t.id)}>
+                  <span><small>{kinds[t.kind]} · {t.day?.split('-').reverse().join('.') ?? schedules[t.schedule]}</small>
+                    <b>{t.store_name || t.title}</b><small className="line-clamp-2">{t.store_name ? address(t) : t.note}</small>
+                    {tab === 'history' && <small>{stamp(t.created_at)}</small>}</span>
+                  <span>{names.get(t.driver_id ?? '') ?? 'Nealocată'}<small>{t.opened_at ? 'Deschisă' : t.received_at ? 'Primită' : 'Fără confirmare'}</small></span>
+                  <span><b className={needsReview(t) ? 'text-amber-800' : ''}>{statuses[t.status]}</b>
+                    {t.kind === 'cash' && <small>{pounds(t.paid_pence ?? 0)}{t.amount_pence != null ? ' / ' + pounds(t.amount_pence) : ' · Fără sumă fixă'}</small>}
+                    <PartialBalance task={t}/>
+                    <PaymentStatus task={t}/></span>
+                  <ChevronRight size={16}/>
+                </button>)}
+              </div>
+              {focus && <TaskDetails task={focus} names={names} history={data.history} edit={edit}/>}
+            </div>
+          </>}
+          {editor && <TaskDialog editor={editor} data={data} dismiss={() => setEditor(undefined)} saved={saved} refresh={() => void refresh()}/>}
         </>}
-        {editor && <TaskDialog editor={editor} data={data} dismiss={() => setEditor(undefined)} saved={saved} refresh={() => void refresh()}/>}
-      </>}
-    </div>
-  </main>;
+      </div>
+    </main>
+  </div>;
 }
