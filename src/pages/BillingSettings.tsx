@@ -127,6 +127,12 @@ export function BillingSettings({ scope = 'normal', runAction = async action => 
     {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">{error}</div>}
     {!isWriter && <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-medium text-blue-800">Mod consultare: setările și atribuirile pot fi schimbate numai pe calculatorul Writer.</div>}
 
+    {isWriter && !sharedOnly && issuers.some(item => item.code === 'vatra' && !item.is_default) && (
+      <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+        VATRA ROMANEASCA LTD nu este încă emitentul implicit. Verifică datele firmei, contul bancar, seria și numărul următor.
+        După activare și salvare, Vatra devine emitentul implicit pentru toți clienții.
+      </p>
+    )}
     {saved && <p role="status" className="text-sm text-emerald-700">Setările au fost salvate.</p>}
     {sharedOnly && <p className="rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm text-indigo-900">Modificările se aplică documentelor emise ulterior în ambele registre. Datele emitentului din facturile deja emise se păstrează; logo-ul este comun. Seriile, contoarele, facturile și încasările registrului separat nu sunt modificate. Folosim configurația comună deja existentă în Hub, fără copierea datelor financiare protejate în baza locală.</p>}
     {!sharedOnly && <section className={`rounded-2xl border p-5 shadow-sm ${testMode ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white'}`}>

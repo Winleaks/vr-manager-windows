@@ -358,6 +358,38 @@ export function ensureBillingIssuerSchema(connection: SqliteDatabase) {
   `).run();
 }
 
+const vatraSwitchKey = 'billing_vatra_default_v1';
+
+export function scheduleVatraDefault(connection: SqliteDatabase) {
+  connection.prepare("INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, 'pending')").run(vatraSwitchKey);
+}
+
+// Both registers read companies.issuer_id. Keep past identities and per-issuer balances intact.
+export function applyPendingVatraDefault(connection: SqliteDatabase) {
+  if (setting(connection, vatraSwitchKey) !== 'pending') return;
+  const vatra = connection.prepare("SELECT * FROM billing_issuers WHERE code = 'vatra'").get() as BillingIssuerRow | undefined;
+  if (!vatra || !isIssuerReady(vatra)) return;
+  if (connection.prepare('SELECT 1 FROM invoice_identities WHERE issuer_id = ? AND sequence_number >= ? LIMIT 1')
+    .get(vatra.id, vatra.next_invoice_number)) return;
+
+  connection.transaction(() => {
+    connection.prepare('UPDATE billing_issuers SET is_default = 0 WHERE is_default = 1').run();
+    connection.prepare('UPDATE billing_issuers SET is_default = 1 WHERE id = ?').run(vatra.id);
+    const result = connection.prepare(`
+      UPDATE companies SET issuer_id = ?, issuer_assignment_mode = 'default'
+      WHERE issuer_id IS NOT ? OR issuer_assignment_mode <> 'default'
+    `).run(vatra.id, vatra.id);
+    connection.prepare(`
+      INSERT INTO company_issuer_credits (company_id, issuer_id, balance)
+      SELECT id, ?, 0 FROM companies WHERE true
+      ON CONFLICT(company_id, issuer_id) DO NOTHING
+    `).run(vatra.id);
+    connection.prepare("INSERT INTO billing_audit_events (event_type, issuer_id, details) VALUES ('vatra_default_applied', ?, ?)")
+      .run(vatra.id, JSON.stringify({ companiesChanged: result.changes }));
+    connection.prepare("UPDATE app_settings SET value = 'done' WHERE key = ?").run(vatraSwitchKey);
+  })();
+}
+
 export function getBillingIssuers(connection: SqliteDatabase) {
   return (connection.prepare('SELECT * FROM billing_issuers ORDER BY is_default DESC, legal_name').all() as BillingIssuerRow[])
     .map((row) => ({ ...row, isReady: isIssuerReady(row), settings: issuerSnapshot(row) }));
@@ -444,6 +476,7 @@ export function updateBillingIssuer(connection: SqliteDatabase, input: UpdateBil
     connection.prepare(`
       INSERT INTO billing_audit_events (event_type, issuer_id, details) VALUES ('issuer_updated', ?, ?)
     `).run(issuerId, JSON.stringify({ counterChanged: nextNumber !== existing.next_invoice_number, reason: input.counterChangeReason?.trim() || null }));
+    if (existing.code === 'vatra') applyPendingVatraDefault(connection);
     return getBillingIssuers(connection).find((issuer) => issuer.id === issuerId);
   })();
 }

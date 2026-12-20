@@ -5,6 +5,8 @@ import Database from 'better-sqlite3';
 import { readFileSync } from 'node:fs';
 import { initialSchema } from './schema.ts';
 import {
+  applyPendingVatraDefault,
+  scheduleVatraDefault,
   assignCompanyIssuer,
   ensureBillingIssuerSchema,
   getBillingIssuers,
@@ -949,5 +951,56 @@ test('rolls back the entire mixed batch when one issuer is incomplete', () => {
     assert.throws(() => createWeeklyInvoiceBatchTransaction(connection, [weekly(store1, 'store-goodness', 'order-goodness'), weekly(store2, 'store-vatra', 'order-vatra')], '2026-08-31'), /configurat complet/);
     assert.equal((connection.prepare('SELECT COUNT(*) AS value FROM invoices').get() as any).value, 0);
     assert.equal((connection.prepare("SELECT next_invoice_number FROM billing_issuers WHERE code = 'goodness'").get() as any).next_invoice_number, 10);
+  } finally { connection.close(); }
+});
+
+test('Vatra default switches all assignments once and preserves issued identities, counters and credit', () => {
+  const { connection, company1, company2, store1, store2, goodnessId, vatraId } = fixture();
+  try {
+    const issue = (storeId: number) => createInvoiceBatchTransaction(connection,
+      [{ storeId, items: [{ productName: 'Bread', quantity: 1, unitPrice: 5 }] }], '2026-12-20')[0];
+    const old = issue(store1);
+    assignCompanyIssuer(connection, company2, goodnessId);
+    connection.prepare('UPDATE company_issuer_credits SET balance = 7 WHERE company_id = ? AND issuer_id = ?').run(company1, goodnessId);
+    const history = () => ({
+      identities: connection.prepare('SELECT * FROM invoice_identities WHERE invoice_id = ?').get(old.invoiceId),
+      balances: connection.prepare('SELECT * FROM company_issuer_credits WHERE balance > 0').all(),
+    });
+    const before = history();
+    const counters = () => connection.prepare('SELECT id, next_invoice_number FROM billing_issuers ORDER BY id').all();
+    const numbers = counters();
+    scheduleVatraDefault(connection);
+    applyPendingVatraDefault(connection);
+    assert.deepEqual(counters(), numbers);
+    assert.equal(getBillingIssuers(connection).find(row => row.is_default)?.id, vatraId);
+    assert.deepEqual(connection.prepare('SELECT issuer_id, issuer_assignment_mode FROM companies').all(),
+      [company1, company2].map(() => ({ issuer_id: vatraId, issuer_assignment_mode: 'default' })));
+    issue(store1);
+    issue(store2);
+    assert.deepEqual(connection.prepare('SELECT reference FROM invoice_identities WHERE issuer_id = ? ORDER BY sequence_number').pluck().all(vatraId), ['VATRA-1', 'VATRA-2']);
+    assert.deepEqual(history(), before);
+    assignCompanyIssuer(connection, company1, goodnessId);
+    applyPendingVatraDefault(connection);
+    assert.equal(connection.prepare('SELECT issuer_id FROM companies WHERE id = ?').pluck().get(company1), goodnessId);
+  } finally { connection.close(); }
+});
+
+test('incomplete Vatra waits for activation and an interrupted switch rolls back', () => {
+  const { connection, vatraId, goodnessId } = fixture();
+  try {
+    const vatra = getBillingIssuers(connection).find(row => row.id === vatraId)!;
+    updateBillingIssuer(connection, issuerInput(vatra, { isActive: false, bankName1: '' }));
+    const assignments = () => connection.prepare('SELECT id, issuer_id, issuer_assignment_mode FROM companies').all();
+    const before = assignments();
+    scheduleVatraDefault(connection);
+    applyPendingVatraDefault(connection);
+    assert.deepEqual(assignments(), before);
+    connection.exec("CREATE TRIGGER fail_switch BEFORE INSERT ON billing_audit_events WHEN NEW.event_type='vatra_default_applied' BEGIN SELECT RAISE(ABORT, 'switch failed'); END");
+    assert.throws(() => updateBillingIssuer(connection, issuerInput(vatra)), /switch failed/);
+    assert.equal(getBillingIssuers(connection).find(row => row.is_default)?.id, goodnessId);
+    assert.deepEqual(assignments(), before);
+    connection.exec('DROP TRIGGER fail_switch');
+    assert.equal(updateBillingIssuer(connection, issuerInput(vatra))?.is_default, 1);
+    assert.ok(assignments().every((row: any) => row.issuer_id === vatraId));
   } finally { connection.close(); }
 });

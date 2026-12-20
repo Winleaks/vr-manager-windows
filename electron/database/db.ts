@@ -20,7 +20,8 @@ import { repairInvalidFinishedProductStocks } from './stockDataRepair'
 import { ensureFinishedProductCatalogSchema } from './finishedProductCatalog'
 import { ensureRawMaterialLocalizationSchema } from './rawMaterialLocalization'
 import { ensureInvoiceItemLocalizationSchema } from './invoiceItemLocalization'
-import { ensureBillingIssuerSchema } from './billingIssuers'
+import { getDeviceRole } from '../device/deviceRole'
+import { applyPendingVatraDefault, ensureBillingIssuerSchema, scheduleVatraDefault } from './billingIssuers'
 import { ensureCreditNoteSchema } from './creditNotes'
 import { ensureBillingPostcodeSchema } from './billingPostcodes'
 import { ensureProductOrderingSchema } from './productOrdering'
@@ -175,10 +176,11 @@ export function initDb() {
 
   // Preserve a verified copy before adding the persistent billing publication queue.
   // This also covers older Credit Notes migrations during a direct upgrade.
-  createPreMigrationSnapshotIfNeeded(29)
+  createPreMigrationSnapshotIfNeeded(30)
   
   // 2. Rularea migrărilor de schemă
   runMigrations()
+  if (getDeviceRole() === 'writer') applyPendingVatraDefault(db)
   
   // 3. Optimizarea planificatorului de interogări SQLite
   try {
@@ -405,6 +407,7 @@ function runMigrations() {
       ,{version:27,description:'Declarații fără încasare și sincronizare în ambele registre',up:()=>upgradeDriverCashRouting(db)}
       ,{version:28,description:'Coada durabilă și verificarea încasărilor',up:()=>installDriverCashQueue(db)}
       ,{version:29,description:'Jurnal durabil pentru facturi și încasări preluate',up:()=>installInvoiceHandoffs(db)}
+      ,{version:30,description:'Emitent implicit VATRA ROMANEASCA LTD',up:()=>scheduleVatraDefault(db)}
     ];
 
     for (const migration of migrations) {

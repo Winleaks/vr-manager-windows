@@ -52,6 +52,8 @@ export function BillingManualInvoice() {
       setCompanies(activeCompanies);
       setProducts((nextProducts || []).filter((product: any) => product.available !== 0 && product.available !== false));
       setIssuers(nextIssuers || []);
+      const defaultIssuer = nextIssuers?.find((item: any) => item.is_default === 1 && item.isReady);
+      if (defaultIssuer) setOneOffIssuerId(String(defaultIssuer.id));
       setIsWriter(device.role === 'writer');
     }).catch((error) => {
       console.error(error);

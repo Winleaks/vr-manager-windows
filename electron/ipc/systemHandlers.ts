@@ -6,6 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { db, createVerifiedSnapshot, restoreDb, lastBackupTime } from '../database/db';
+import { applyPendingVatraDefault } from '../database/billingIssuers';
 import { queueInvoiceDocument } from '../database/documentSyncQueue';
 import { getCloudStatus, connectGoogleDrive, saveToCloud, restoreFromCloud, disconnectCloud, syncViewerFromCloud } from '../database/cloudSync';
 import { handleTrustedIpc } from './trustedHandler';
@@ -302,6 +303,7 @@ export function registerSystemHandlers() {
 
   handleTrustedIpc('set-device-role', (_event, role: DeviceRole) => {
     const state = setDeviceRole(role);
+    if (state.role === 'writer') applyPendingVatraDefault(db);
     startDriverCashSync();
     return state;
   });
