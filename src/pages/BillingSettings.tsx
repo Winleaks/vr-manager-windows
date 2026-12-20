@@ -129,8 +129,8 @@ export function BillingSettings({ scope = 'normal', runAction = async action => 
 
     {isWriter && !sharedOnly && issuers.some(item => item.code === 'vatra' && !item.is_default) && (
       <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-        VATRA ROMANEASCA LTD nu este încă emitentul implicit. Verifică datele firmei, contul bancar, seria și numărul următor.
-        După activare și salvare, Vatra devine emitentul implicit pentru toți clienții.
+        VATRA ROMANEASCA LTD nu este încă emitentul implicit. Verifică soldurile, datele firmei, contul bancar, seria și numărul următor.
+        La salvarea firmei active, Vatra devine emitentul implicit pentru toți clienții și preia creditul disponibil de la Goodness.
       </p>
     )}
     {saved && <p role="status" className="text-sm text-emerald-700">Setările au fost salvate.</p>}

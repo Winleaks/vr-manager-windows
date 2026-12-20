@@ -86,6 +86,7 @@ import {
   type ProtectedCreditApplication,
   type ProtectedCreditEntry,
 } from './types.ts';
+import { transferProtectedCredit } from './vatraCredit.ts';
 import { isIssuerReady, issuerSnapshot, type BillingIssuerRow } from '../database/billingIssuers.ts';
 import { validateWeeklyPeriod } from '../integrations/vrBakerApiClient.ts';
 import { generateInvoicePDF } from '../../src/utils/pdfGenerator.ts';
@@ -807,6 +808,14 @@ export async function unlockProtectedRegistry(webContentsId: number, pinInput: u
     await publishViewerAccess(key, pin, latest.envelope.keyId, latest.cloudScope);
     if (getDeviceRole() !== role || (sessionGenerations.get(webContentsId) || 0) !== generation) throw new Error('Accesul a fost închis. Deblochează din nou registrul.');
     setSession({ webContentsId, lastActivity: Date.now(), ...latest });
+    if (!latest.vault.vatraCreditTransferredAt && billingRepo.getAppSetting('billing_vatra_default_v1') === 'done') {
+      try {
+        await stageProtectedMutation(webContentsId, randomUUID(), 'protected_vatra_credit_transfer', transferProtectedCredit);
+      } catch (error) {
+        lockProtectedRegistry(webContentsId);
+        throw error;
+      }
+    }
     return protectedRegistryStatus(webContentsId);
   });
 }
@@ -915,7 +924,10 @@ export async function recoverProtectedRegistry(webContentsId: number, recoveryKe
   saveAuthState({ version: 1, pin: verifier, failedAttempts: 0, lockUntil: null });
   setCredential(ENABLED_CREDENTIAL, '1');
   setSession({ webContentsId, lastActivity: Date.now(), vault, envelope, driveVersion: file.version });
-  await mutate(webContentsId, randomBytes(18).toString('base64url'), 'registry_recovered', () => invalidateNormalBillingVisibility(db));
+  await mutate(webContentsId, randomBytes(18).toString('base64url'), 'registry_recovered', next => {
+    invalidateNormalBillingVisibility(db);
+    if (billingRepo.getAppSetting('billing_vatra_default_v1') === 'done') transferProtectedCredit(next);
+  });
   await ensureNormalBillingVisibility();
   return protectedRegistryStatus(webContentsId);
 }
@@ -2426,7 +2438,7 @@ export async function exportProtectedRegistryMonth(webContentsId: number, monthI
   addSheet('Poziții facturi', ['Factură', 'Produs EN', 'Produs RO', 'Unitate', 'Cantitate', 'Preț unitar', 'Total'], invoices.flatMap((invoice) => invoice.items.map((item) => [invoice.reference, item.productName, item.productNameRo, item.unit, item.quantity, item.unitPrice, item.totalPrice])));
   addSheet('Credit Notes', ['Referință', 'Data', 'Emitent', 'Client', 'Facturi sursă', 'Motiv', 'Total', 'Status', 'Test'], creditNotes.map((note) => [note.reference, note.issueDate, note.issuerCode, note.companyName, note.sourceInvoiceIds.map((id) => session.vault.invoices.find((row) => row.id === id)?.reference).filter(Boolean).join(', '), note.reason, note.totalAmount, note.status, note.testDocument ? 'DA' : 'NU']));
   addSheet('Încasări', ['Data', 'Companie', 'Emitent', 'Factură', 'Metodă', 'Sumă', 'Stare'], payments.map((payment) => [payment.paymentDate, session.vault.assignments.find((row) => row.companyKey === payment.companyKey)?.companyName || payment.companyKey, payment.issuerCode, session.vault.invoices.find((row) => row.id === payment.invoiceId)?.reference || 'Credit disponibil', payment.method, payment.amount, payment.reversedAt ? 'Reversată' : 'Activă']));
-  addSheet('Credite', ['Companie', 'Emitent', 'Tip sursă', 'Sursă', 'Valoare inițială', 'Disponibil', 'Creat'], session.vault.creditEntries.map((entry) => [session.vault.assignments.find((assignment) => assignment.companyKey === entry.companyKey)?.companyName || session.vault.invoices.find((invoice) => invoice.companyKey === entry.companyKey)?.companyName || 'Companie istorică', entry.issuerCode, entry.sourceType, entry.sourceType === 'payment_overpayment' ? 'Încasare / avans' : 'Surplus Credit Note', entry.originalAmount, entry.availableAmount, entry.createdAt]));
+  addSheet('Credite', ['Companie', 'Emitent', 'Tip sursă', 'Sursă', 'Valoare inițială', 'Disponibil', 'Creat'], session.vault.creditEntries.map((entry) => [session.vault.assignments.find((assignment) => assignment.companyKey === entry.companyKey)?.companyName || session.vault.invoices.find((invoice) => invoice.companyKey === entry.companyKey)?.companyName || 'Companie istorică', entry.issuerCode, entry.sourceType, entry.sourceType === 'issuer_transfer' ? 'Transfer Goodness' : entry.sourceType === 'payment_overpayment' ? 'Încasare / avans' : 'Surplus Credit Note', entry.originalAmount, entry.availableAmount, entry.createdAt]));
   addSheet('Aplicări credit', ['Companie', 'Emitent', 'Factură', 'Sumă', 'Motiv', 'Creat', 'Reversat'], session.vault.creditApplications.map((entry) => [session.vault.assignments.find((assignment) => assignment.companyKey === entry.companyKey)?.companyName || session.vault.invoices.find((invoice) => invoice.companyKey === entry.companyKey)?.companyName || 'Companie istorică', entry.issuerCode, session.vault.invoices.find((invoice) => invoice.id === entry.invoiceId)?.reference || '-', entry.amount, entry.reason, entry.createdAt, entry.reversedAt || '']));
   addSheet('Restanțe', ['Factură', 'Companie', 'Emitent', 'Rest'], invoices.filter((invoice) => invoice.status !== 'cancelled').map((invoice) => [invoice.reference, invoice.companyName, invoice.issuerCode, Math.max(0, invoice.totalAmount - invoice.paidAmount - invoice.creditedAmount - activeCreditApplied(session.vault, invoice.id))]).filter((row) => Number(row[3]) > 0.005));
   const excel = new Uint8Array(await workbook.xlsx.writeBuffer());

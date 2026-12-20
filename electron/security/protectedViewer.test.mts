@@ -44,6 +44,7 @@ function fixture() {
     deleteCredential: (name: string) => credentials.delete(name), protectedOutbox: { hasPending: () => false, discardIncompleteWrites() {}, read: () => [] },
     getCloudStatus: async () => ({ connectionHealthy: true }), generateRecoveryKey, generateVaultKey, encryptVault, createEmptyProtectedVault,
     encode: (value: unknown) => Buffer.from(JSON.stringify(value)), addAudit: () => {}, uploadManifest: () => {}, ensureNormalBillingVisibility: async () => {},
+    billingRepo: {getAppSetting:()=>null},
     mutate: async () => { assert.equal(state.role, 'writer'); },
     readVerifiedPrivateCloudFile: async (_folder: unknown, name: string) => { assert.equal(state.role, 'writer'); return name === VIEWER_ACCESS_FILE ? access : vaultFile(); },
     writeVerifiedPrivateCloudFile: async (input: any) => {

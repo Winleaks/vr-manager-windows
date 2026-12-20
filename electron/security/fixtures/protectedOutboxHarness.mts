@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import {initialSchema} from '../../database/schema.ts';
+import { transferProtectedCredit } from '../../protectedRegistry/vatraCredit.ts';
 import {stagePastryStock,replayPastryStock} from '../../protectedRegistry/pastryStock.ts';
 import { assertTransfersUnchanged } from '../../protectedRegistry/transfer.ts';
 import assert from 'node:assert/strict';
@@ -40,7 +41,7 @@ export function protectedOutboxHarness(t: any, previous?: any, initialVault?: an
   const stockDb=new Database(':memory:');
   stockDb.exec(initialSchema);
   t.after(()=>stockDb.close());
-  const bindings = { db:stockDb,stagePastryStock,replayPastryStock,assertTransfersUnchanged, protectedBillingPriorities: new Set<string>(),
+  const bindings = { transferProtectedCredit, billingRepo:{getAppSetting:()=>null}, db:stockDb,stagePastryStock,replayPastryStock,assertTransfersUnchanged, protectedBillingPriorities: new Set<string>(),
     ...crypto, ...invoiceEditing, ...issuerChange, applyAutomaticProtectedCredit, activeCreditApplied: () => 0, Buffer, randomUUID, vaultDigest, sessions, sessionGenerations: new Map(), SESSION_MS: 600000,
     FOLDER: ['Duplicat'], VAULT_FILE: 'registru-separat.vault', MANIFEST_FILE: 'registru-separat.manifest', PENDING_FILE: 'registru-separat.pending',
     deferredEvents: new Set(['protected_manual_invoice_issued', 'protected_invoice_updated', 'protected_invoice_issuer_changed']),

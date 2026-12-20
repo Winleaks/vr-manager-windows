@@ -180,7 +180,15 @@ export function initDb() {
   
   // 2. Rularea migrărilor de schemă
   runMigrations()
-  if (getDeviceRole() === 'writer') applyPendingVatraDefault(db)
+  if (getDeviceRole() === 'writer') {
+    try {
+      applyPendingVatraDefault(db)
+    } catch (error) {
+      // The switch rolled back. Keep the previous issuer usable and allow
+      // a retry from billing settings without blocking access to the database.
+      console.error('[VATRA] Transferul nu s-a aplicat. Verifică soldurile și setările de facturare.', error)
+    }
+  }
   
   // 3. Optimizarea planificatorului de interogări SQLite
   try {

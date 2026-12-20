@@ -101,9 +101,14 @@ export function statementReport(db: Database.Database, companyId: number, issuer
     UNION ALL SELECT p.payment_date, 'Payment', COALESCE(i.invoice_number, 'Advance') || ' / ' || p.method || COALESCE(' / ' || p.bank_name, ''), 0, p.amount, p.id, COALESCE(s.name, '')
     FROM payments p LEFT JOIN invoices i ON i.id = p.invoice_id LEFT JOIN stores s ON s.id = i.store_id
     WHERE p.company_id = @companyId AND p.issuer_id = @issuerId AND p.payment_date <= @end
+    UNION ALL SELECT t.posted_on, 'Credit transfer', 'Goodness to Vatra',
+      CASE WHEN e.id=t.source_entry_id THEN t.amount_pence/100.0 ELSE 0 END,
+      CASE WHEN e.id=t.target_entry_id THEN t.amount_pence/100.0 ELSE 0 END, e.id, ''
+    FROM issuer_credit_transfers t JOIN company_credit_entries e ON e.id IN (t.source_entry_id,t.target_entry_id)
+    WHERE e.company_id=@companyId AND e.issuer_id=@issuerId AND t.posted_on<=@end
     ORDER BY date, kind, id`).all({ companyId, issuerId, end }) as Array<{date:string; kind:string; reference:string; debit:number; credit:number; id:number; store_name:string}>;
   const legacyCredit = Number((db.prepare(`SELECT COALESCE(SUM(original_amount),0) AS value FROM company_credit_entries
-    WHERE company_id=? AND issuer_id=? AND source_type='legacy' AND status='active'`).get(companyId,issuerId) as {value:number}).value);
+    WHERE company_id=? AND issuer_id=? AND source_type='legacy' AND status='active' AND id NOT IN (SELECT target_entry_id FROM issuer_credit_transfers)`).get(companyId,issuerId) as {value:number}).value);
   let balance = 0 - cents(legacyCredit);
   for (const row of entries.filter(row => row.date < start)) balance += cents(row.debit) - cents(row.credit);
   const opening = balance / 100;

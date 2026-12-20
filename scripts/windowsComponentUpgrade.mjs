@@ -84,6 +84,18 @@ INSERT INTO invoices(id,store_id,invoice_number,invoice_date,total_amount,paid_a
 INSERT INTO invoice_identities(invoice_id,issuer_id,series,sequence_number,reference,issuer_snapshot_json)
 SELECT 991,id,'FIX',991,'FIX-991','{}' FROM billing_issuers WHERE code='goodness';
 UPDATE normal_billing_visibility_state SET ready=1 WHERE id=1;`);
+const checkCreditSwitch = previousFull === 'v0.1.160' && mode === 'installer';
+if (checkCreditSwitch) db.exec(`
+  UPDATE billing_issuers SET is_active=1,address='Test',company_number='TEST',bank_name_1='Test',
+    account_number_1='00000000',sort_code_1='000000',invoice_series='VRTEST',next_invoice_number=77 WHERE code='vatra';
+  INSERT INTO companies(id,client_id,name,issuer_id,issuer_assignment_mode,credit_balance)
+    SELECT 992,991,'Credit fixture',id,'explicit',10.55 FROM billing_issuers WHERE code='goodness';
+  INSERT INTO company_credit_entries(company_id,issuer_id,source_type,original_amount,available_amount)
+    SELECT 992,id,'legacy',CASE code WHEN 'goodness' THEN 7.34 ELSE 3.21 END,
+    CASE code WHEN 'goodness' THEN 7.34 ELSE 3.21 END FROM billing_issuers;
+  INSERT INTO company_issuer_credits(company_id,issuer_id,balance)
+    SELECT company_id,issuer_id,available_amount FROM company_credit_entries WHERE company_id=992;
+`);
 db.close();
 if (mode==='components') {
   const base=path.join(target,'resources','hub-base');
@@ -103,6 +115,18 @@ if (mode==='components') {
 install(path.join('release','VR-Hub-Management-Setup-'+version+'.exe'));
 await launch('writer',version,true);
 await launch('viewer',version,true);
+
+if (checkCreditSwitch) {
+  const upgraded = new DatabaseSync(dbPath);
+  assert.equal(upgraded.prepare('SELECT code FROM billing_issuers WHERE is_default=1').get().code,'vatra');
+  assert.equal(upgraded.prepare('SELECT count(*) AS n FROM issuer_credit_transfers').get().n,1);
+  assert.equal(upgraded.prepare("SELECT next_invoice_number AS n FROM billing_issuers WHERE code='vatra'").get().n,77);
+  assert.equal(upgraded.prepare("SELECT sum(round(available_amount*100)) AS n FROM company_credit_entries WHERE company_id=992").get().n,1055);
+  assert.equal(upgraded.prepare(`SELECT round(b.balance*100) AS n FROM companies c
+    JOIN company_issuer_credits b ON b.company_id=c.id AND b.issuer_id=c.issuer_id
+    JOIN billing_issuers i ON i.id=c.issuer_id WHERE c.id=992 AND i.code='vatra'`).get().n,1055);
+  upgraded.close();
+}
 
 // Isolate the test signing identity after testing the exact production installer.
 // No alternate key, URL or test code is accepted by the installed application.

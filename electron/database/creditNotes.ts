@@ -1,3 +1,4 @@
+import { installCreditTransfers } from './vatraCredit.ts';
 import type Database from 'better-sqlite3';
 import {
   optionalText,
@@ -200,6 +201,7 @@ export function ensureCreditNoteSchema(connection: SqliteDatabase) {
 
   connection.prepare(`UPDATE billing_issuers SET credit_note_series = CASE code WHEN 'goodness' THEN 'CN-TGB' WHEN 'vatra' THEN 'CN-VATRA' ELSE 'CN-' || UPPER(code) END WHERE credit_note_series IS NULL OR credit_note_series = ''`).run();
 
+  installCreditTransfers(connection);
   const defaultIssuer = connection.prepare('SELECT id FROM billing_issuers WHERE is_default = 1').get() as { id: number } | undefined;
   if (defaultIssuer) {
     const migrated = connection.prepare("SELECT value FROM app_settings WHERE key = 'credit_ledger_migrated_v13'").get();

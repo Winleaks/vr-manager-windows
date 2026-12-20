@@ -129,3 +129,23 @@ test('an ambiguous local rename acknowledgement cannot leave RAM behind the acce
   assert.equal(f.current().counters.TGBL, 2);
   assert.equal(f.store.count(), 0);
 });
+
+test('Writer unlock transfers only unused credit once through the encrypted queue', async t => {
+  const f = fixture(t,undefined,undefined,{billingRepo:{getAppSetting:()=> 'done'}});
+  const vault=f.current();
+  const source={id:'original',companyKey:'company',issuerCode:'goodness',sourceType:'payment_overpayment',sourceId:'p',
+    originalAmount:12.34,availableAmount:7.34,testEntry:false,createdAt:new Date().toISOString()};
+  vault.creditEntries=[source,{...source,id:'previous',issuerCode:'vatra',availableAmount:3.21},
+    {...source,id:'other',companyKey:'other',sourceType:'credit_note_overpayment',availableAmount:0.01}];
+  f.replaceCloud(vault);
+  await f.api.unlockProtectedRegistry(1,'synthetic-pin');
+  await f.worker.start();
+  const first=f.current();
+  assert.ok(first.vatraCreditTransferredAt);
+  assert.deepEqual(first.creditEntries.map((r:any)=>r.availableAmount),[0,3.21,0,7.34,0.01]);
+  assert.deepEqual(first.creditEntries.slice(3).map((r:any)=>[r.companyKey,r.issuerCode,r.sourceId]),
+    [['company','vatra','original'],['other','vatra','other']]);
+  await f.api.unlockProtectedRegistry(1,'synthetic-pin');
+  await f.worker.start();
+  assert.deepEqual(f.current(),first);
+});

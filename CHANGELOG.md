@@ -1,6 +1,7 @@
 ### VR - Hub Management v0.1.164
 
 - VATRA ROMANEASCA LTD devine emitentul implicit pentru facturile noi ale tuturor clienților, inclusiv pentru cei cu alt emitent ales anterior.
+- Creditul disponibil la Goodness se transferă o singură dată la Vatra pentru fiecare client. Sumele deja folosite rămân în istoricul lor.
 - Dacă firma nu este activă sau datele sunt incomplete, setările de facturare indică ce trebuie verificat. Facturile emise, soldurile și numerotarea se păstrează.
 
 ### VR - Hub Management v0.1.163

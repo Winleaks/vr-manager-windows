@@ -1,3 +1,4 @@
+import { installCreditTransfers, transferGoodnessCredit } from './vatraCredit.ts';
 import type Database from 'better-sqlite3';
 import {
   optionalText,
@@ -361,10 +362,11 @@ export function ensureBillingIssuerSchema(connection: SqliteDatabase) {
 const vatraSwitchKey = 'billing_vatra_default_v1';
 
 export function scheduleVatraDefault(connection: SqliteDatabase) {
+  installCreditTransfers(connection);
   connection.prepare("INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, 'pending')").run(vatraSwitchKey);
 }
 
-// Both registers read companies.issuer_id. Keep past identities and per-issuer balances intact.
+// Both registers read companies.issuer_id. Preserve past documents and the combined balance.
 export function applyPendingVatraDefault(connection: SqliteDatabase) {
   if (setting(connection, vatraSwitchKey) !== 'pending') return;
   const vatra = connection.prepare("SELECT * FROM billing_issuers WHERE code = 'vatra'").get() as BillingIssuerRow | undefined;
@@ -384,6 +386,7 @@ export function applyPendingVatraDefault(connection: SqliteDatabase) {
       SELECT id, ?, 0 FROM companies WHERE true
       ON CONFLICT(company_id, issuer_id) DO NOTHING
     `).run(vatra.id);
+    transferGoodnessCredit(connection, vatra.id);
     connection.prepare("INSERT INTO billing_audit_events (event_type, issuer_id, details) VALUES ('vatra_default_applied', ?, ?)")
       .run(vatra.id, JSON.stringify({ companiesChanged: result.changes }));
     connection.prepare("UPDATE app_settings SET value = 'done' WHERE key = ?").run(vatraSwitchKey);

@@ -954,14 +954,14 @@ test('rolls back the entire mixed batch when one issuer is incomplete', () => {
   } finally { connection.close(); }
 });
 
-test('Vatra default switches all assignments once and preserves issued identities, counters and credit', () => {
+test('Vatra default switches all assignments once and preserves issued identities and counters', () => {
   const { connection, company1, company2, store1, store2, goodnessId, vatraId } = fixture();
   try {
     const issue = (storeId: number) => createInvoiceBatchTransaction(connection,
       [{ storeId, items: [{ productName: 'Bread', quantity: 1, unitPrice: 5 }] }], '2026-12-20')[0];
     const old = issue(store1);
     assignCompanyIssuer(connection, company2, goodnessId);
-    connection.prepare('UPDATE company_issuer_credits SET balance = 7 WHERE company_id = ? AND issuer_id = ?').run(company1, goodnessId);
+
     const history = () => ({
       identities: connection.prepare('SELECT * FROM invoice_identities WHERE invoice_id = ?').get(old.invoiceId),
       balances: connection.prepare('SELECT * FROM company_issuer_credits WHERE balance > 0').all(),
@@ -1003,4 +1003,46 @@ test('incomplete Vatra waits for activation and an interrupted switch rolls back
     assert.equal(updateBillingIssuer(connection, issuerInput(vatra))?.is_default, 1);
     assert.ok(assignments().every((row: any) => row.issuer_id === vatraId));
   } finally { connection.close(); }
+});
+
+test('credit switch moves only remaining pennies, combines balances, rolls back and never repeats', () => {
+  const { connection: db, company1, company2, store1, goodnessId, vatraId } = fixture();
+  try {
+    const deposit = (companyId:number, issuerId:number, amount:number) => recordCompanyPaymentTransaction(db,
+      {companyId,issuerId,amount,paymentDate:'2026-09-01',method:'cash'});
+    deposit(company1,goodnessId,12.34);
+    deposit(company1,vatraId,3.21);
+    deposit(company2,goodnessId,0.01);
+    const issue = (unitPrice:number) => createInvoiceBatchTransaction(db,
+      [{ storeId:store1, items:[{productName:'Bread',quantity:1,unitPrice}] }],'2026-09-02')[0];
+    issue(5);
+    const balance = (company:number,issuer:number) => db.prepare('SELECT balance FROM company_issuer_credits WHERE company_id=? AND issuer_id=?').pluck().get(company,issuer);
+    assert.equal(balance(company1,goodnessId),7.34);
+    const history = () => db.prepare('SELECT * FROM invoice_credit_applications').all();
+    const prior = history();
+    scheduleVatraDefault(db);
+    db.exec("CREATE TRIGGER stop_transfer BEFORE INSERT ON issuer_credit_transfers BEGIN SELECT RAISE(ABORT,'injected'); END");
+    assert.throws(()=>applyPendingVatraDefault(db),/injected/);
+    assert.equal(balance(company1,goodnessId),7.34);
+    assert.equal(balance(company1,vatraId),3.21);
+    db.exec('DROP TRIGGER stop_transfer');
+    applyPendingVatraDefault(db);
+    applyPendingVatraDefault(db);
+    assert.deepEqual(history(),prior);
+    assert.equal(balance(company1,goodnessId),0);
+    assert.equal(balance(company1,vatraId),10.55);
+    assert.equal(balance(company2,vatraId),0.01);
+    assert.equal(db.prepare('SELECT credit_balance FROM companies WHERE id=?').pluck().get(company1),10.55);
+    assert.equal(db.prepare('SELECT count(*) FROM issuer_credit_transfers').pluck().get(),2);
+    assert.throws(()=>db.exec("UPDATE company_credit_entries SET status='reversed' WHERE id IN (SELECT source_entry_id FROM issuer_credit_transfers)"),/transferat/);
+    const closing = (issuer:number) => statementReport(db,company1,issuer,'2026-01-01','2027-12-31').closing;
+    assert.equal(closing(goodnessId),0);
+    assert.equal(closing(vatraId),-10.55);
+    issue(10);
+    assert.equal(balance(company1,vatraId),0.55);
+    deposit(company2,goodnessId,1);
+    applyPendingVatraDefault(db);
+    assert.equal(balance(company2,goodnessId),1);
+    assert.deepEqual(db.pragma('foreign_key_check'),[]);
+  } finally { db.close(); }
 });

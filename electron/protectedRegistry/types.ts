@@ -133,7 +133,7 @@ export interface ProtectedCreditEntry {
   id: string;
   companyKey: string;
   issuerCode: ProtectedIssuerCode;
-  sourceType: 'payment_overpayment' | 'credit_note_overpayment';
+  sourceType: 'payment_overpayment' | 'credit_note_overpayment' | 'issuer_transfer';
   sourceId: string;
   originalAmount: number;
   availableAmount: number;
@@ -171,6 +171,7 @@ export interface ProtectedRegistryVault {
   creditNotes: ProtectedCreditNote[];
   creditApplications: ProtectedCreditApplication[];
   creditEntries: ProtectedCreditEntry[];
+  vatraCreditTransferredAt?: string;
   audit: ProtectedAuditEvent[];
   processedOperations: string[];
   // Permanent receipt/revision identity; unlike processedOperations this is never pruned.

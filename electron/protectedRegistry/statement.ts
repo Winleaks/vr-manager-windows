@@ -51,6 +51,13 @@ export function protectedStatementReport(vault: ProtectedRegistryVault, input: P
     const invoice = byId.get(application.invoiceId);
     if (invoice) entries.push({ date: application.createdAt.slice(0, 10), kind: 'Credit applied', reference: invoice.reference, debit: 0, credit: pennies(application.amount), id: application.id, store_name: invoice.storeName, invoiceId: invoice.id, order: 3 });
   }
+  if (!anchor) for (const entry of vault.creditEntries) {
+    if (entry.sourceType !== 'issuer_transfer' || entry.companyKey !== scope.companyKey || entry.testEntry !== test) continue;
+    const amount = pennies(entry.originalAmount);
+    entries.push({date:entry.createdAt.slice(0,10), kind:'Credit transfer', reference:'Goodness to Vatra',
+      debit:scope.issuerCode === 'goodness' ? amount : 0, credit:scope.issuerCode === 'vatra' ? amount : 0,
+      id:entry.id, store_name:'', order:3});
+  }
   entries.sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order || a.id.localeCompare(b.id));
   const allocated: Entry[] = [];
   const invoiceBalances = new Map<string, number>();
