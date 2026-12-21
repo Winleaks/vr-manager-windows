@@ -27,3 +27,24 @@ test('a billed order is already deducted, additional invoice units and stock ret
     assert.equal(stock(),6);
   } finally {db.close()}
 });
+
+test('an invoice replay must match the original product, quantity and direction even after sync',()=>{
+ const db=new Database(':memory:');
+ try{
+  db.exec(initialSchema);
+  db.exec("INSERT INTO finished_products(name,external_product_id,current_stock) VALUES('Pateu','bun',20)");
+  queueInvoiceDelta(db,'bun',3,'first');
+  db.exec('UPDATE pastry_cash_events SET sent=1');
+  queueInvoiceDelta(db,'bun',3,'first');
+  for(const [product,delta] of [['bun',4],['bun',-3],['other',3]] as const){
+   assert.throws(()=>db.transaction(()=>{
+    queueInvoiceDelta(db,'bun',2,'second');
+    queueInvoiceDelta(db,product,delta,'first');
+   })(),/incompatibilă/);
+  }
+  assert.equal(db.prepare('SELECT current_stock FROM finished_products').pluck().get(),17);
+  assert.equal(db.prepare('SELECT count(*) FROM pastry_cash_events').pluck().get(),1);
+  queueInvoiceDelta(db,'bun',3,'third');
+  assert.equal(db.prepare('SELECT current_stock FROM finished_products').pluck().get(),14);
+ }finally{db.close();}
+});

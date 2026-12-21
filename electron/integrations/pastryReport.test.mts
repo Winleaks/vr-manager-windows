@@ -13,7 +13,7 @@ test('repeated pastry reports preserve pending cash, aliases, stock and offline 
  try {
   db.exec(initialSchema);
   const products=Array.from({length:100},(_,i)=>({id:'p'+i,stockUnit:'buc',shelf:10}));
-  const report={products,day:'2026-10-12',activeDay:'2026-10-12',aliases:{x:'p2'},factors:{x:1}};
+  const report={products,day:'2026-10-12',activeDay:'2026-10-12',lots:[],journal:[],pending:[],totals:[],aliases:{x:'p2'},factors:{x:1}};
   const insert=db.prepare("INSERT INTO finished_products(name,external_product_id,current_stock) VALUES(?,?,5)");
   for(const p of products) insert.run(p.id,p.id);
   insert.run('duplicate','p0');
@@ -91,7 +91,7 @@ test('a delayed report cannot undo an invoice movement already acknowledged whil
       queueInvoiceDelta(db,'bread',2,'invoice-1');
       await api.flushPastrySales();
     }
-    return {day:'2026-10-12',activeDay:'2026-10-12',products:[
+    return {day:'2026-10-12',activeDay:'2026-10-12',lots:[],journal:[],pending:[],totals:[],products:[
       {id:'bread',stockUnit:'buc',shelf},{id:'cake',stockUnit:'buc',shelf:5}]};
   }};
   const mocks:any={'./pastryRecovery.ts':recovery,'../database/db':{db},'../device/deviceRole':{getDeviceRole:()=>'writer'},

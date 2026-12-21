@@ -18,9 +18,18 @@ export function pastryProduct(db:Db,sku:string) {
 export function queueInvoiceDelta(db:Db,product:string,delta:number,request=randomUUID() as string) {
   if(!Number.isSafeInteger(delta))throw Error('Cantitatea produsului de patiserie trebuie exprimată în bucăți întregi.');
   if(!delta)return;
-  const queued=db.prepare('INSERT OR IGNORE INTO pastry_cash_events(request,item,product,kind,qty) VALUES(?,0,?,?,?)')
-    .run(request,product,delta>0?'invoice_sale':'invoice_return',Math.abs(delta));
-  if(queued.changes)db.prepare('UPDATE finished_products SET current_stock=current_stock-? WHERE external_product_id=? AND is_active=1').run(delta,product);
+  const kind=delta>0?'invoice_sale':'invoice_return',qty=Math.abs(delta);
+  // Replaying the protected register revisits already sent movements. Avoid
+  // writing their AUTOINCREMENT sequence and reject conflicting request IDs.
+  const prior=db.prepare('SELECT product,kind,qty FROM pastry_cash_events WHERE request=?').get(request) as
+    {product:string;kind:string;qty:number}|undefined;
+  if(prior){
+    if(prior.product!==product||prior.kind!==kind||prior.qty!==qty)throw Error('Mișcare de stoc incompatibilă cu identificatorul facturii.');
+    return;
+  }
+  db.prepare('INSERT INTO pastry_cash_events(request,item,product,kind,qty) VALUES(?,0,?,?,?)')
+    .run(request,product,kind,qty);
+  db.prepare('UPDATE finished_products SET current_stock=current_stock-? WHERE external_product_id=? AND is_active=1').run(delta,product);
 }
 
 export function invoiceStockDelta(db:Db,id:number,before:StockLine[],after:StockLine[]) {

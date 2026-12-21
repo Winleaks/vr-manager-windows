@@ -29,7 +29,7 @@ function setup(db:Database.Database){
  INSERT INTO cash_days(id,date,opening_balance) VALUES(1,'2026-10-12',0)`);
 }
 const stock=(db:Database.Database)=>db.prepare('SELECT current_stock FROM finished_products WHERE id=1').pluck().get();
-const report=(shelf:number)=>({day:'2026-10-12',activeDay:'2026-10-12',products:[{id:'bun',stockUnit:'buc',shelf}]});
+const report=(shelf:number)=>({day:'2026-10-12',activeDay:'2026-10-12',lots:[],journal:[],pending:[],totals:[],products:[{id:'bun',stockUnit:'buc',shelf}]});
 
 test('an empty flush followed by a sale in the same turn does not strand it',async()=>{
  const db=new Database(':memory:');
@@ -254,5 +254,33 @@ test('a partial server response cannot acknowledge a sale and a Viewer cannot re
   assert.equal(db.prepare('SELECT sent FROM pastry_cash_events').pluck().get(),0);
   assert.equal(stock(db),999);
   assert.equal(recovery.records(db)[0].status,'pending');
+ }finally{db.close();}
+});
+
+test('invalid reports cannot replace good stock, mappings or the offline snapshot',async()=>{
+ const db=new Database(':memory:');
+ try{
+  setup(db);
+  const good={...report(45),aliases:{pack:'bun'},saleAliases:{pack:'pack'},factors:{pack:4}};
+  let response:unknown=good;
+  const api=worker(db,async()=>structuredClone(response));
+  await api.readPastryReport(good.day);
+  const saved=()=>db.prepare('SELECT payload FROM pastry_daily_cache').pluck().all();
+  const original=saved();
+  const changed={...report(1),aliases:{},factors:{}};
+  for(response of [{...changed,day:'2026-10-13'}, {...changed,journal:undefined},
+    {...changed,products:[...changed.products,...changed.products]}, {...changed,aliases:[]},
+    {...changed,products:[{...changed.products[0],shelf:'bad'}]}]){
+   await assert.rejects(api.readPastryReport(good.day),/Raport/);
+   assert.equal(stock(db),45);
+   assert.deepEqual(saved(),original);
+   assert.equal(db.prepare('SELECT product FROM pastry_sku_stock').pluck().get(),'pack');
+   assert.equal(db.prepare('SELECT sku FROM pastry_weighted_skus').pluck().get(),'pack');
+  }
+  response={...report(42),aliases:{pack:'bun'},saleAliases:{pack:'bun'},factors:null};
+  await api.readPastryReport(good.day);
+  assert.equal(stock(db),42);
+  assert.equal(db.prepare('SELECT count(*) FROM pastry_weighted_skus').pluck().get(),0);
+  assert.equal(db.prepare('SELECT product FROM pastry_sku_stock').pluck().get(),'bun');
  }finally{db.close();}
 });

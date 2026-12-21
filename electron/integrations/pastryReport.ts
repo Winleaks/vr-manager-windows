@@ -61,6 +61,25 @@ export async function resumePastryChanges(){
  }
 }
 
+function validateReport(report:PastryReport,day:string){
+ const invalid=()=>{throw Error('Raport de stoc incomplet sau incompatibil. Reîncarcă producția.');};
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(report.activeDay)||report.day!==(day||report.activeDay)||
+    ![report.products,report.lots,report.totals,report.pending,report.journal].every(Array.isArray))invalid();
+ const ids=new Set<string>();
+ for(const product of report.products){
+  if(!product||typeof product.id!=='string'||!product.id||ids.has(product.id)||
+     typeof product.stockUnit!=='string'||!product.stockUnit.trim()||
+     (product.shelf!==null&&!Number.isSafeInteger(product.shelf)))invalid();
+  ids.add(product.id);
+ }
+ for(const map of [report.aliases,report.saleAliases]){
+  if(map!=null&&(typeof map!=='object'||Array.isArray(map)||Object.values(map).some(v=>typeof v!=='string'||!v)))invalid();
+ }
+ const factors=report.factors;
+ if(factors!=null&&(typeof factors!=='object'||Array.isArray(factors)||
+    Object.values(factors).some(n=>!Number.isSafeInteger(n)||n<1)))invalid();
+}
+
 async function loadPastryReport(day:string,connection:typeof db,writer:boolean):Promise<OfficeSnapshot>{
  if(day&&!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('Dată invalidă.');
  if(writer){
@@ -88,10 +107,13 @@ async function loadPastryReport(day:string,connection:typeof db,writer:boolean):
    if(attempt===1)throw Error('Stocul s-a schimbat în timpul sincronizării. Raportul se va actualiza automat.');
   }
   if(report){
+   validateReport(report,day);
    const snapshot=report,updated=new Date().toISOString();
    connection.transaction(()=>{
-    if(snapshot.factors){
-      const skus=new Set(Object.keys(snapshot.factors));
+    // PostgreSQL jsonb_object_agg returns null for an empty set. Older
+    // servers may omit the field entirely, in which case retain the mapping.
+    if(snapshot.factors!==undefined){
+      const skus=new Set(Object.keys(snapshot.factors??{}));
       const existing=connection.prepare('SELECT sku FROM pastry_weighted_skus').all() as {sku:string}[];
       const remove=connection.prepare('DELETE FROM pastry_weighted_skus WHERE sku=?');
       for(const {sku} of existing) if(!skus.delete(sku))remove.run(sku);
