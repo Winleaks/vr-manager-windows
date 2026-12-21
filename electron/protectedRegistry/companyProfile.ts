@@ -2,6 +2,7 @@ import type { ProtectedRegistryVault as Vault } from './types.ts';
 import { protectedPaymentDisplay } from './paymentDisplay.ts';
 
 export function displayInvoices(vault: Vault) {
+  const assigned = new Set(vault.assignments.map(row => row.companyKey));
   const applied = new Map<string, number>();
   for (const row of vault.creditApplications) {
     if (!row.reversedAt) applied.set(row.invoiceId, (applied.get(row.invoiceId) ?? 0) + row.amount);
@@ -12,7 +13,8 @@ export function displayInvoices(vault: Vault) {
       const appliedCredit = Math.round((applied.get(invoice.id) ?? 0) * 100) / 100;
       const outstanding = invoice.status === 'cancelled' ? 0 :
         Math.max(0, invoice.totalAmount - invoice.paidAmount - invoice.creditedAmount - appliedCredit);
-      return { ...invoice, appliedCredit, outstanding };
+      const localAssigned = invoice.companyKey.startsWith('local:') && assigned.has(invoice.companyKey);
+      return { ...invoice, appliedCredit, outstanding, localAssigned };
     });
 }
 

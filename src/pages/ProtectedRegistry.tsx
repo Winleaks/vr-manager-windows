@@ -249,16 +249,16 @@ function ClientsPanel() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const request = useRef(0);
-  const [selectedCompanyId, setSelectedCompanyId] = useNavigationState<number | null>('company', null);
-  const opening = useRef<Promise<ProfileData> | undefined>(undefined);
+  const [selectedKey, setSelectedKey] = useNavigationState<string | null>('companyKey', null);
+  const opening = useRef<OpeningProfile | undefined>(undefined);
   const openProfile = (company: any) => {
     const read = api.protectedRegistry.getCompanyProfile(company.id, company.companyKey);
     void read.catch(() => {}); // The mounted profile handles read failures.
-    opening.current = read;
-    setSelectedCompanyId(company.id);
+    opening.current = { id: company.id, key: company.companyKey, read };
+    setSelectedKey(company.companyKey);
   };
-  const selectedCompany = companies.find(company => company.id === selectedCompanyId);
-  const scrollRef = useRememberedScroll('list', undefined, !selectedCompanyId);
+  const selectedCompany = companies.find(company => company.companyKey === selectedKey);
+  const scrollRef = useRememberedScroll('list', undefined, !selectedCompany);
   const reload = useCallback(async () => {
     const version = ++request.current;
     setLoading(true); setLoadError('');
@@ -284,7 +284,7 @@ function ClientsPanel() {
     catch (error) { notify(errorMessage(error)); } finally { setBusy(null); }
   };
   const filtered = companies.filter(company => matchesProtectedCompany(company, search));
-  if (selectedCompany) return <NavigationView name={`company-${selectedCompany.id}`} restore={false}><ClientProfile key={selectedCompany.id} company={selectedCompany} opening={opening} onBack={() => { opening.current = undefined; setSelectedCompanyId(null); void reload(); }} /></NavigationView>;
+  if (selectedCompany) return <NavigationView name={`company-${selectedCompany.id}`} restore={false}><ClientProfile key={selectedCompany.id} company={selectedCompany} opening={opening} onBack={() => { opening.current = undefined; setSelectedKey(null); void reload(); }} /></NavigationView>;
   return <div ref={scrollRef} className="space-y-5">
     <PanelHeading title="Clienți atribuiți" description="Atribuirea include toate magazinele companiei și exclude comenzile din facturarea normală." icon={Users} />
     <div className="rounded-2xl bg-white border border-slate-200 p-4">
@@ -307,9 +307,10 @@ function ClientsPanel() {
   </div>;
 }
 
+type OpeningProfile = { id: number; key: string; read: Promise<ProfileData> };
 type ProfileData = { invoices: any[]; payments: any[]; balances: any[]; notes: any[]; applications: any[] };
 
-function ClientProfile({ company, opening, onBack }: { company: any; opening: { current: Promise<ProfileData> | undefined }; onBack: () => void }) {
+function ClientProfile({ company, opening, onBack }: { company: any; opening: { current: OpeningProfile | undefined }; onBack: () => void }) {
   const [tab, setTab] = useNavigationState('tab', 'invoices');
   const [issuer, setIssuer] = useNavigationState('issuer', 'all');
   const scrollRef = useRememberedScroll(tab);
@@ -337,7 +338,8 @@ function ClientProfile({ company, opening, onBack }: { company: any; opening: { 
   }, [company.id, company.companyKey]);
   useEffect(() => {
     const pending = opening.current;
-    void reload(false, pending).then(() => {
+    const matching = pending?.id === company.id && pending?.key === company.companyKey;
+    void reload(false, matching ? pending?.read : undefined).then(() => {
       if (opening.current === pending) opening.current = undefined;
     });
     return () => {
@@ -345,7 +347,7 @@ function ClientProfile({ company, opening, onBack }: { company: any; opening: { 
       // eslint-disable-next-line react-hooks/exhaustive-deps
       request.current++;
     };
-  }, [reload, opening]);
+  }, [company.id, company.companyKey, reload, opening]);
   const changed = useCallback(() => reload(true), [reload]);
   const scoped = (rows: any[]) => rows.filter(row => issuer === 'all' || row.issuerCode === issuer);
   const sum = (rows: any[], field: string) => rows.reduce((total, row) => total + Math.round(Number(row[field] || 0) * 100), 0) / 100;
@@ -521,17 +523,13 @@ function PaymentsPanel({ initialInvoice, profileCompany, profileData, onPaid, pr
   const { ask, dialog } = useInputDialog();
   const [companies, setCompanies] = useState<any[]>([]);
   const [loadedPayments, setPayments] = useState<any[]>([]);
-  const [companyId, setCompanyId] = useState(initialInvoice ? String(initialInvoice.companyId) : profileCompany ? String(profileCompany.id) : '');
+  const [selectedKey, setSelectedKey] = useState<string>(profileCompany?.companyKey || initialInvoice?.companyKey || '');
+  const selectedCompany = profileCompany ?? companies.find(row => row.companyKey === selectedKey);
+  const companyId = selectedCompany ? String(selectedCompany.id) : '';
+  const [readError, setReadError] = useState('');
+  const [reading, setReading] = useState(!profileData);
   const [issuerCode, setIssuerCode] = useState<'goodness' | 'vatra'>(initialInvoice?.issuerCode || (profileIssuer !== 'all' ? profileIssuer : 'goodness'));
-  // A credit or reversal can change the target invoice while this form stays open.
-  // Only the automatic amount follows the current balance. Preserve manual entries.
   const [enteredAmount, setAmount] = useState<string>();
-  const currentInvoice = initialInvoice && profileData
-    ? profileData.invoices.find(row => row.id === initialInvoice.id)
-    : initialInvoice;
-  const target = currentInvoice && String(currentInvoice.companyId) === companyId &&
-    currentInvoice.issuerCode === issuerCode && currentInvoice.status !== 'cancelled' ? currentInvoice : undefined;
-  const amount = enteredAmount ?? (target?.outstanding > 0.005 ? Number(target.outstanding).toFixed(2) : '');
   const [method, setMethod] = useState('transfer');
   const [loadedBalances, setBalances] = useState<any[]>([]);
   const [loadedInvoices, setInvoices] = useState<any[]>([]);
@@ -542,33 +540,75 @@ function PaymentsPanel({ initialInvoice, profileCompany, profileData, onPaid, pr
   const creditApplications = profileData ? profileData.applications.filter(matchesIssuer) : loadedCreditApplications;
   const balances = profileData?.balances ?? loadedBalances;
   const invoices = profileData?.invoices ?? loadedInvoices;
-  const reload = useCallback(async () => {
+  const currentInvoice = initialInvoice && invoices.find(row => row.id === initialInvoice.id);
+  // Never silently convert an unavailable invoice into an automatic allocation.
+  const invalidTarget = initialInvoice && (!currentInvoice || currentInvoice.status === 'cancelled' ||
+    currentInvoice.companyKey !== initialInvoice.companyKey || currentInvoice.issuerCode !== initialInvoice.issuerCode ||
+    (profileCompany && currentInvoice.companyKey !== profileCompany.companyKey));
+  const target = !invalidTarget && currentInvoice && currentInvoice.companyKey === selectedKey &&
+    currentInvoice.issuerCode === issuerCode && currentInvoice.status !== 'cancelled' ? currentInvoice : undefined;
+  const amount = enteredAmount ?? (target?.outstanding > 0.005 ? Number(target.outstanding).toFixed(2) : '');
+  const request = useRef(0);
+  const reload = useCallback(async (saved = true) => {
     if (onChanged) return onChanged();
-    const [nextCompanies, nextPayments, nextBalances, nextInvoices, nextApplications] = await Promise.all([
-      api.protectedRegistry.getCompanies(), api.protectedRegistry.getPayments(), api.protectedRegistry.getCreditBalances(),
-      api.protectedRegistry.getInvoices(), api.protectedRegistry.getCreditApplications(),
-    ]);
-    const assigned = nextCompanies.filter((row: any) => row.assigned);
-    setCompanies(assigned);
-    setPayments(nextPayments);
-    setBalances(nextBalances);
-    setInvoices(nextInvoices);
-    setCreditApplications(nextApplications);
-    setCompanyId(current => current || (assigned[0] ? String(assigned[0].id) : ''));
+    const version = ++request.current;
+    setReading(true);
+    setReadError('');
+    try {
+      const [nextCompanies, nextPayments, nextBalances, nextInvoices, nextApplications] = await Promise.all([
+        api.protectedRegistry.getCompanies(), api.protectedRegistry.getPayments(), api.protectedRegistry.getCreditBalances(),
+        api.protectedRegistry.getInvoices(), api.protectedRegistry.getCreditApplications(),
+      ]);
+      if (version !== request.current) return;
+      const assigned = nextCompanies.filter((row: any) => row.assigned);
+      setCompanies(assigned);
+      setPayments(nextPayments);
+      setBalances(nextBalances);
+      setInvoices(nextInvoices);
+      setCreditApplications(nextApplications);
+      setSelectedKey(current => current || assigned[0]?.companyKey || '');
+    } catch (error) {
+      if (version === request.current) {
+        setReadError((saved ? 'Operațiunea a fost salvată. Reîncarcă soldurile fără a repeta operațiunea. ' : '') + errorMessage(error));
+      }
+    } finally {
+      if (version === request.current) setReading(false);
+    }
   }, [onChanged]);
   useEffect(() => {
-    if (!profileData) void reload().catch(error => notify(errorMessage(error)));
+    if (!profileData) void reload(false);
   }, [reload, profileData]);
-  const save = async () => { try { await run(() => api.protectedRegistry.recordPayment({ invoiceId: target?.id, companyId: Number(companyId), issuerCode, amount: Number(amount), paymentDate: localToday(), method, operationId: operationId() })); setAmount(''); onPaid?.(); await reload(); } catch (error) { notify(errorMessage(error)); } };
+  const save = async () => {
+    if (invalidTarget || !selectedCompany?.assigned || !companyId) return;
+    try {
+      await run(() => api.protectedRegistry.recordPayment({
+        invoiceId: target?.id, companyId: selectedCompany.id, companyKey: selectedCompany.companyKey,
+        issuerCode, amount: Number(amount), paymentDate: localToday(), method, operationId: operationId(),
+      }));
+      setAmount('');
+      onPaid?.();
+      await reload();
+    } catch (error) { notify(errorMessage(error)); }
+  };
   const reverse = async (payment: any) => { const values = await ask({ title: 'Reversează încasarea', fields: [{ name: 'reason', label: 'Motivul reversării', type: 'textarea' }] }); if (!values) return; try { await run(() => api.protectedRegistry.reversePayment(payment.id, values.reason, operationId())); await reload(); } catch (error) { notify(errorMessage(error)); } };
-  const selectedCompany = profileCompany ?? companies.find((row) => String(row.id) === companyId);
-  const credit = balances.find((row) => row.companyId === selectedCompany?.id && row.issuerCode === issuerCode)?.available || 0;
-  const eligibleInvoices = invoices.filter(invoice => String(invoice.companyId) === companyId &&
+  const credit = balances.find((row) => row.companyKey === selectedKey && row.issuerCode === issuerCode)?.available || 0;
+  const eligibleInvoices = invoices.filter(invoice => invoice.companyKey === selectedKey &&
     invoice.issuerCode === issuerCode && invoice.status !== 'cancelled' && invoice.outstanding > 0.005);
-  const canApplyCredit = credit > 0.005 && eligibleInvoices.some(invoice => invoice.id === creditInvoiceId);
+  const canApplyCredit = selectedCompany?.assigned && credit > 0.005 && eligibleInvoices.some(invoice => invoice.id === creditInvoiceId);
   const applyCredit = async () => { if (!canApplyCredit) return; const values = await ask({ title: 'Aplică credit', message: `Credit disponibil: ${money(credit)}`, fields: [{ name: 'amount', label: 'Suma', type: 'number' }, { name: 'reason', label: 'Motivul aplicării', type: 'textarea' }] }); if (!values) return; try { await run(() => api.protectedRegistry.applyCredit({ invoiceId: creditInvoiceId, amount: Number(values.amount), reason: values.reason, operationId: operationId() })); await reload(); } catch (error) { notify(errorMessage(error)); } };
   const reverseCredit = async (application: any) => { const values = await ask({ title: `Reversează creditul aplicat pe ${application.invoiceReference}`, fields: [{ name: 'reason', label: 'Motivul reversării', type: 'textarea' }] }); if (!values) return; try { await run(() => api.protectedRegistry.reverseCredit(application.id, values.reason, operationId())); await reload(); } catch (error) { notify(errorMessage(error)); } };
-  return <div className="space-y-5"><PanelHeading title={creditOnly ? "Aplicări de credit" : "Istoric Plăți"} icon={Banknote} />{!creditOnly && <>{target && <p className="rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm text-indigo-800">Plată pentru {target.reference} · {target.companyName} · {target.storeName}. Factura este prioritară; orice surplus se repartizează către celelalte facturi sau credit disponibil.</p>}<div className="rounded-2xl bg-white border p-5 grid sm:grid-cols-2 xl:grid-cols-5 gap-3"><select aria-label="Companie" disabled={Boolean(profileCompany)} value={companyId} onChange={(event) => setCompanyId(event.target.value)} className="border rounded-xl p-2">{(profileCompany ? [profileCompany] : companies).map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select><select aria-label="Societate emitentă" disabled={profileIssuer !== "all"} value={issuerCode} onChange={(event) => { setIssuerCode(event.target.value as any); setCreditInvoiceId(''); }} className="border rounded-xl p-2"><option value="goodness">THE GOODNESS BAKER LTD</option><option value="vatra">VATRA ROMANEASCA LTD</option></select><select aria-label="Metoda încasării" value={method} onChange={(event) => setMethod(event.target.value)} className="border rounded-xl p-2"><option value="transfer">Transfer bancar</option><option value="cash">Cash</option><option value="card">Card</option><option value="other">Altă metodă</option></select><NumericInput aria-label="Suma încasării în GBP" value={amount} onValueChange={setAmount} min={0.01} placeholder="Suma GBP" /><button onClick={save} className="rounded-xl bg-indigo-600 text-white font-bold">Înregistrează</button><p className="md:col-span-5 text-xs text-slate-500">Încasările cash din acest registru nu modifică automat Daily Cash.</p></div></>}{creditOnly && profileIssuer === 'all' && <label className="block text-sm font-semibold">Emitentul creditului<select className="block mt-2" value={issuerCode} onChange={event => { setIssuerCode(event.target.value as any); setCreditInvoiceId(''); }}><option value="goodness">THE GOODNESS BAKER LTD</option><option value="vatra">VATRA ROMANEASCA LTD</option></select></label>}<div className="protected-payment-credit rounded-2xl bg-white border p-5 flex gap-3 items-center"><b>Credit disponibil: {money(credit)}</b><select value={creditInvoiceId} onChange={(event) => setCreditInvoiceId(event.target.value)} className="border rounded-xl p-2 flex-1"><option value="">Factura pe care aplici creditul</option>{eligibleInvoices.map((invoice) => <option key={invoice.id} value={invoice.id}>{invoice.reference} · rest {money(invoice.outstanding)}</option>)}</select><button disabled={!canApplyCredit} onClick={applyCredit} className="bg-emerald-600 text-white rounded-xl px-4 py-2 disabled:opacity-50">Aplică credit</button></div>{!creditOnly && <div className="rounded-2xl bg-white border divide-y"><h2 className="p-4 font-bold">Istoric încasări</h2>{payments.map((payment) => <div key={payment.id} className={`p-4 flex justify-between gap-4 ${payment.reversedAt ? 'opacity-50' : ''}`}><div className="min-w-0"><p className="font-semibold text-slate-900 break-words">{payment.companyName}</p><p className="text-sm text-slate-600">{payment.invoiceReference ? payment.invoiceReference + (payment.storeName ? ' · ' + payment.storeName : '') : payment.invoiceId ? 'Factură istorică indisponibilă' : 'Avans / Credit disponibil'}</p><small className="text-slate-500">{payment.paymentDate} · {({ cash: 'Cash', transfer: 'Transfer bancar', card: 'Card', other: 'Altă metodă' } as Record<string, string>)[payment.method] || payment.method} · {payment.issuerCode === 'goodness' ? 'THE GOODNESS BAKER LTD' : 'VATRA ROMANEASCA LTD'}{payment.transferredAt ? ' · TRANSFERATĂ' : payment.reversedAt && ' · REVERSATĂ'}</small>{payment.notes && <p className="text-sm text-slate-500">{payment.notes}</p>}</div><div className="flex gap-3"><b>{money(payment.amount)}</b>{!payment.reversedAt && <button onClick={() => reverse(payment)} className="text-red-700">Reversează</button>}</div></div>)}{!payments.length && <p className="p-5 text-slate-500">Nu există încasări pentru selecția curentă.</p>}</div>}<div className="rounded-2xl bg-white border divide-y"><h2 className="p-4 font-bold">Aplicări de credit</h2>{creditApplications.map((application) => <div key={application.id} className={`p-4 flex justify-between gap-4 ${application.reversedAt ? 'opacity-50' : ''}`}><span>{application.createdAt.slice(0, 10)} · {application.companyName} · {application.invoiceReference} · {application.issuerCode.toUpperCase()}{application.transferredAt ? ' · TRANSFERAT' : application.reversedAt && ' · REVERSAT'}</span><div className="flex gap-3"><b>{money(application.amount)}</b>{!application.reversedAt && <button onClick={() => reverseCredit(application)} className="text-red-700">Reversează</button>}</div></div>)}{!creditApplications.length && <p className="p-5 text-slate-500">Nu există aplicări de credit.</p>}</div>{dialog}</div>;
+  if (reading) return <p role="status">Se actualizează încasările și soldurile…</p>;
+  if (readError) return <div role="alert">{readError} <button type="button" className="underline" onClick={() => void reload(false)}>Reîncarcă soldurile</button></div>;
+  return <div className="space-y-5"><PanelHeading title={creditOnly ? "Aplicări de credit" : "Istoric Plăți"} icon={Banknote} />
+    {invalidTarget && <p role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">
+      Factura selectată nu mai este disponibilă pentru această încasare. Verifică factura și clientul înainte de a continua.
+    </p>}
+    {!creditOnly && <>{target && <p className="rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm text-indigo-800">Plată pentru {target.reference} · {target.companyName} · {target.storeName}. Factura este prioritară; orice surplus se repartizează către celelalte facturi sau credit disponibil.</p>}<div className="rounded-2xl bg-white border p-5 grid sm:grid-cols-2 xl:grid-cols-5 gap-3"><select aria-label="Companie" disabled={Boolean(profileCompany)} value={companyId} onChange={event => {
+    const next = companies.find(row => String(row.id) === event.target.value);
+    setSelectedKey(next?.companyKey || '');
+    setCreditInvoiceId('');
+    setAmount(undefined);
+  }} className="border rounded-xl p-2">{!companyId && <option value="">Selectează compania</option>}{(profileCompany ? [profileCompany] : companies).map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select><select aria-label="Societate emitentă" disabled={profileIssuer !== "all"} value={issuerCode} onChange={(event) => { setIssuerCode(event.target.value as any); setCreditInvoiceId(''); }} className="border rounded-xl p-2"><option value="goodness">THE GOODNESS BAKER LTD</option><option value="vatra">VATRA ROMANEASCA LTD</option></select><select aria-label="Metoda încasării" value={method} onChange={(event) => setMethod(event.target.value)} className="border rounded-xl p-2"><option value="transfer">Transfer bancar</option><option value="cash">Cash</option><option value="card">Card</option><option value="other">Altă metodă</option></select><NumericInput aria-label="Suma încasării în GBP" value={amount} onValueChange={setAmount} min={0.01} placeholder="Suma GBP" /><button disabled={Boolean(invalidTarget) || !selectedCompany?.assigned || !(Number(amount) > 0)} onClick={save} className="rounded-xl bg-indigo-600 text-white font-bold disabled:opacity-50">Înregistrează</button><p className="md:col-span-5 text-xs text-slate-500">Încasările cash din acest registru nu modifică automat Daily Cash.</p></div></>}{creditOnly && profileIssuer === 'all' && <label className="block text-sm font-semibold">Emitentul creditului<select className="block mt-2" value={issuerCode} onChange={event => { setIssuerCode(event.target.value as any); setCreditInvoiceId(''); }}><option value="goodness">THE GOODNESS BAKER LTD</option><option value="vatra">VATRA ROMANEASCA LTD</option></select></label>}<div className="protected-payment-credit rounded-2xl bg-white border p-5 flex gap-3 items-center"><b>Credit disponibil: {money(credit)}</b><select value={creditInvoiceId} onChange={(event) => setCreditInvoiceId(event.target.value)} className="border rounded-xl p-2 flex-1"><option value="">Factura pe care aplici creditul</option>{eligibleInvoices.map((invoice) => <option key={invoice.id} value={invoice.id}>{invoice.reference} · rest {money(invoice.outstanding)}</option>)}</select><button disabled={!canApplyCredit} onClick={applyCredit} className="bg-emerald-600 text-white rounded-xl px-4 py-2 disabled:opacity-50">Aplică credit</button></div>{!creditOnly && <div className="rounded-2xl bg-white border divide-y"><h2 className="p-4 font-bold">Istoric încasări</h2>{payments.map((payment) => <div key={payment.id} className={`p-4 flex justify-between gap-4 ${payment.reversedAt ? 'opacity-50' : ''}`}><div className="min-w-0"><p className="font-semibold text-slate-900 break-words">{payment.companyName}</p><p className="text-sm text-slate-600">{payment.invoiceReference ? payment.invoiceReference + (payment.storeName ? ' · ' + payment.storeName : '') : payment.invoiceId ? 'Factură istorică indisponibilă' : 'Avans / Credit disponibil'}</p><small className="text-slate-500">{payment.paymentDate} · {({ cash: 'Cash', transfer: 'Transfer bancar', card: 'Card', other: 'Altă metodă' } as Record<string, string>)[payment.method] || payment.method} · {payment.issuerCode === 'goodness' ? 'THE GOODNESS BAKER LTD' : 'VATRA ROMANEASCA LTD'}{payment.transferredAt ? ' · TRANSFERATĂ' : payment.reversedAt && ' · REVERSATĂ'}</small>{payment.notes && <p className="text-sm text-slate-500">{payment.notes}</p>}</div><div className="flex gap-3"><b>{money(payment.amount)}</b>{!payment.reversedAt && <button onClick={() => reverse(payment)} className="text-red-700">Reversează</button>}</div></div>)}{!payments.length && <p className="p-5 text-slate-500">Nu există încasări pentru selecția curentă.</p>}</div>}<div className="rounded-2xl bg-white border divide-y"><h2 className="p-4 font-bold">Aplicări de credit</h2>{creditApplications.map((application) => <div key={application.id} className={`p-4 flex justify-between gap-4 ${application.reversedAt ? 'opacity-50' : ''}`}><span>{application.createdAt.slice(0, 10)} · {application.companyName} · {application.invoiceReference} · {application.issuerCode.toUpperCase()}{application.transferredAt ? ' · TRANSFERAT' : application.reversedAt && ' · REVERSAT'}</span><div className="flex gap-3"><b>{money(application.amount)}</b>{!application.reversedAt && <button onClick={() => reverseCredit(application)} className="text-red-700">Reversează</button>}</div></div>)}{!creditApplications.length && <p className="p-5 text-slate-500">Nu există aplicări de credit.</p>}</div>{dialog}</div>;
 }
 
 function CreditNotesPanel({ invoiceId, companyId, companyKey, issuer = 'all', profileNotes, onChanged }: { invoiceId?: string; companyId?: number; companyKey?: string; issuer?: string; profileNotes?: any[]; onChanged?: () => Promise<void> }) {
@@ -675,7 +715,7 @@ function ProtectedWorkspace({ onLocked }: { onLocked: () => void }) {
     return () => { window.removeEventListener('pointerdown', touch); window.removeEventListener('keydown', touch); };
   }, [onLocked]);
   const exit = async () => { await api.protectedRegistry.lock().catch(() => undefined); onLocked(); window.location.hash = '/'; };
-  return <CloudActionContext.Provider value={run}><div className="protected-workspace h-screen flex bg-slate-50 overflow-hidden"><aside className="protected-sidebar w-64 bg-slate-900 text-white flex flex-col shadow-xl"><header className="p-5 border-b border-slate-800"><div className="flex gap-3 items-center"><ShieldCheck className="text-indigo-400" /><b>Registru separat</b></div><span className={`inline-block mt-3 rounded-full px-2 py-1 text-xs font-bold ${overview?.mode === 'live' ? 'bg-emerald-600' : 'bg-amber-500'}`}>{overview?.mode?.toUpperCase() || '…'}</span></header><nav className="flex-1 p-3 overflow-y-auto">{tabs.map(([id, label, Icon]) => <button key={id} disabled={saving} aria-current={active === id ? "page" : undefined} onClick={() => { setCreditInvoiceId(undefined); setPaymentInvoice(undefined); setActive(id); }} className={`w-full rounded-xl px-3 py-2.5 flex gap-3 items-center text-sm mb-1 ${active === id ? 'bg-indigo-600' : 'text-slate-300 hover:bg-slate-800'}`}><Icon size={18} />{label}</button>)}</nav><button onClick={exit} className="m-3 rounded-xl bg-slate-800 p-3 flex gap-2 justify-center"><LogOut size={18} />Blochează și ieși</button></aside><FeedbackHost controller={protectedFeedback} /><main data-navigation-scroll className="protected-main flex-1 overflow-y-auto p-8"><ProtectedSyncBanner onLocked={onLocked} />{saving && <div role="status" className="sticky top-0 z-20 mb-4 flex items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-800"><RefreshCw size={18} className="animate-spin motion-reduce:animate-none" />Se pregătește salvarea. Așteaptă confirmarea înainte de a închide aplicația.</div>}<fieldset disabled={saving} aria-busy={saving} className="protected-content"><NavigationView name={active} restore={active !== 'clients'}>{active === 'dashboard' && <DashboardPanel />}{active === 'clients' && <ClientsPanel />}{active === 'orders' && <OrdersPanel />}{active === 'invoices' && <InvoicesPanel onCreditNote={id => { setCreditInvoiceId(id); setActive('credit-notes'); }} onPayment={invoice => { setPaymentInvoice(invoice); setActive('payments'); }} />}{active === 'manual' && <ManualInvoicePanel />}{active === 'payments' && <PaymentsPanel initialInvoice={paymentInvoice} />}{active === 'settings' && <SettingsPanel overview={overview} reloadOverview={reloadOverview} onLocked={onLocked} />}{active === 'credit-notes' && <CreditNotesPanel invoiceId={creditInvoiceId} />}{active === 'exports' && <ExportsPanel />}</NavigationView></fieldset></main></div></CloudActionContext.Provider>;
+  return <CloudActionContext.Provider value={run}><div className="protected-workspace h-screen flex bg-slate-50 overflow-hidden"><aside className="protected-sidebar w-64 bg-slate-900 text-white flex flex-col shadow-xl"><header className="p-5 border-b border-slate-800"><div className="flex gap-3 items-center"><ShieldCheck className="text-indigo-400" /><b>Registru separat</b></div><span className={`inline-block mt-3 rounded-full px-2 py-1 text-xs font-bold ${overview?.mode === 'live' ? 'bg-emerald-600' : 'bg-amber-500'}`}>{overview?.mode?.toUpperCase() || '…'}</span></header><nav className="flex-1 p-3 overflow-y-auto">{tabs.map(([id, label, Icon]) => <button key={id} disabled={saving} aria-current={active === id ? "page" : undefined} onClick={() => { setCreditInvoiceId(undefined); setPaymentInvoice(undefined); setActive(id); }} className={`w-full rounded-xl px-3 py-2.5 flex gap-3 items-center text-sm mb-1 ${active === id ? 'bg-indigo-600' : 'text-slate-300 hover:bg-slate-800'}`}><Icon size={18} />{label}</button>)}</nav><button onClick={exit} className="m-3 rounded-xl bg-slate-800 p-3 flex gap-2 justify-center"><LogOut size={18} />Blochează și ieși</button></aside><FeedbackHost controller={protectedFeedback} /><main data-navigation-scroll className="protected-main flex-1 overflow-y-auto p-8"><ProtectedSyncBanner onLocked={onLocked} />{saving && <div role="status" className="sticky top-0 z-20 mb-4 flex items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-800"><RefreshCw size={18} className="animate-spin motion-reduce:animate-none" />Se pregătește salvarea. Așteaptă confirmarea înainte de a închide aplicația.</div>}<fieldset disabled={saving} aria-busy={saving} className="protected-content"><NavigationView name={active} restore={active !== 'clients'}>{active === 'dashboard' && <DashboardPanel />}{active === 'clients' && <ClientsPanel />}{active === 'orders' && <OrdersPanel />}{active === 'invoices' && <InvoicesPanel onCreditNote={id => { setCreditInvoiceId(id); setActive('credit-notes'); }} onPayment={invoice => { setPaymentInvoice(invoice); setActive('payments'); }} />}{active === 'manual' && <ManualInvoicePanel />}{active === 'payments' && <PaymentsPanel initialInvoice={paymentInvoice} onPaid={() => setPaymentInvoice(undefined)} />}{active === 'settings' && <SettingsPanel overview={overview} reloadOverview={reloadOverview} onLocked={onLocked} />}{active === 'credit-notes' && <CreditNotesPanel invoiceId={creditInvoiceId} />}{active === 'exports' && <ExportsPanel />}</NavigationView></fieldset></main></div></CloudActionContext.Provider>;
 }
 
 export function ProtectedRegistry() {

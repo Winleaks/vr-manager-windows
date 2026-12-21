@@ -159,8 +159,8 @@ if (serveOnly) {
       const read = api.getCompanyProfile;
       window.savedAmounts = [];
       let fail = false;
-      api.recordPayment = async ({ amount, companyId }) => {
-        if (companyId !== 1) throw new Error('wrong client');
+      api.recordPayment = async ({ amount, companyId, companyKey }) => {
+        if (companyId !== 1 || companyKey !== 'fixture-company') throw new Error('wrong client');
         window.savedAmounts.push(amount);
         fail = window.savedAmounts.length === 2;
       };
@@ -396,6 +396,45 @@ if (serveOnly) {
     await paymentIssuer.selectOption('goodness');
     assert.equal(await receiptAmount.inputValue(), '10.00');
     console.log('PASS protected receipt follows current invoice after credit and issuer switch');
+
+    await open('protected');
+    await page.evaluate(() => {
+      const api = window.desktopApi.protectedRegistry;
+      const read = api.getCompanies;
+      api.getCompanies = async () => (await read()).map(row => ({ ...row, id: row.id === 1 ? 8 : 1 }));
+      window.receipts = [];
+      api.recordPayment = async payload => {
+        window.receipts.push(payload);
+        const get = api.getPayments;
+        api.getPayments = async () => { api.getPayments = get; throw Error('Read interrupted'); };
+      };
+    });
+    await page.getByRole('button', { name: 'Facturi', exact: true }).click();
+    await page.getByRole('button', { name: 'Înregistrează plata', exact: true }).first().click();
+    const payer = page.getByLabel('Companie', { exact: true });
+    await payer.waitFor();
+    assert.equal(await payer.inputValue(), '8');
+    await page.getByText('Credit disponibil: £5.00', { exact: true }).waitFor();
+    assert.equal(await page.locator('option[value="other-invoice"]').count(), 0);
+    await page.getByRole('button', { name: 'Înregistrează', exact: true }).click();
+    await page.getByText(/Operațiunea a fost salvată/).waitFor();
+    assert.equal(await receiptAmount.count(), 0);
+    await page.getByRole('button', { name: 'Reîncarcă soldurile' }).click();
+    await payer.waitFor();
+    assert.equal(await receiptAmount.inputValue(), '');
+    const posted = await page.evaluate(() => window.receipts.map(({companyId, companyKey, invoiceId, amount}) =>
+      [companyId, companyKey, invoiceId, amount]));
+    assert.deepEqual(posted, [[8, 'fixture-company', 'fixture-invoice', 15]]);
+    console.log('PASS protected standalone receipt uses current client id, isolates credits and retries reads only');
+    await page.getByRole('button', { name: 'Facturi', exact: true }).click();
+    const invoicePayment = page.getByRole('button', { name: 'Înregistrează plata', exact: true }).first();
+    await invoicePayment.waitFor();
+    await page.evaluate(() => { window.desktopApi.protectedRegistry.getInvoices = async () => []; });
+    await invoicePayment.click();
+    await page.getByText(/Factura selectată nu mai este disponibilă/).waitFor();
+    await receiptAmount.fill('15');
+    assert.equal(await page.getByRole('button', { name: 'Înregistrează', exact: true }).isDisabled(), true);
+    assert.equal(await page.evaluate(() => window.receipts.length), 1);
     console.log('PASS protected payment recipients, keyboard profile navigation, scoped invoices/credit notes/payments, credit and stores');
 
     await open('protected', '&role=viewer&activation=1');

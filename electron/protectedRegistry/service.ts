@@ -1011,7 +1011,7 @@ export async function listProtectedRegistryCompanies(webContentsId: number) {
         address: last?.companySnapshot.address, stores: [...stores.values()], assigned: Boolean(assignment) };
     });
   }
-  const companies = billingRepo.getAllCompaniesAndStoresForRouting() as any[];
+  const companies = billingRepo.getProtectedCompanyDirectory() as any[];
   const assigned = new Set(session.vault.assignments.map((entry) => entry.companyKey));
   return companies.map((company) => ({
     id: company.id,
@@ -1923,6 +1923,9 @@ export async function recordProtectedPayment(webContentsId: number, input: any, 
   const company = db.prepare('SELECT id, supabase_company_id FROM companies WHERE id = ?').get(companyId) as any;
   if (!company) throw new Error('Compania nu există.');
   const key = companyKey(company);
+  if (input.companyKey !== key) {
+    throw new Error('Identitatea clientului s-a schimbat. Redeschide fișa înainte de a înregistra încasarea.');
+  }
   const created: ProtectedPayment[] = [];
   const vault = await mutate(webContentsId, operationId, 'protected_payment_recorded', (next, opId) => {
     if (!next.assignments.some((entry) => entry.companyKey === key)) throw new Error('Clientul nu este atribuit registrului separat.');

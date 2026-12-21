@@ -7,6 +7,7 @@ interface RegistryCompany {
 
 interface RegistryInvoice {
   companyId?: number;
+  localAssigned?: boolean;
   companyKey: string;
   status: string;
   outstanding: number;
@@ -27,7 +28,7 @@ export function orderProtectedCompanies<T extends RegistryCompany>(companies: T[
     }
     // A local invoice can predate the link to the external client. Never
     // reassign a known company or combine different external keys by local id.
-    const legacy = invoice.companyId && invoice.companyKey === 'local:' + invoice.companyId && !known.has(invoice.companyKey);
+    const legacy = !invoice.localAssigned && invoice.companyId && invoice.companyKey === 'local:' + invoice.companyId && !known.has(invoice.companyKey);
     const key = legacy ? linked.get(invoice.companyId) ?? invoice.companyKey : invoice.companyKey;
     totals.set(key, (totals.get(key) || 0) + Math.round(invoice.outstanding * 100));
   }

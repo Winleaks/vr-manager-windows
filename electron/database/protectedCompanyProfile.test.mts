@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createEmptyProtectedVault } from '../protectedRegistry/types.ts';
-import { protectedCompanyProfile } from '../protectedRegistry/companyProfile.ts';
+import { orderProtectedCompanies } from '../../src/utils/protectedCompanyOrder.ts';
+import { displayInvoices, protectedCompanyProfile } from '../protectedRegistry/companyProfile.ts';
 
 test('protected profile keeps historical invoices, separates issuers and reflects payments and reversals without mutating the vault', () => {
   const vault = createEmptyProtectedVault();
@@ -59,4 +60,77 @@ test('a synchronized client keeps its balance when another client reuses the old
   assert.equal(profile.balances[0].available, 2.5);
   assert.equal(profile.balances[0].companyId, 1);
   assert.deepEqual(vault, before);
+});
+
+test('protected payment, advance, credit and reversals reconcile with the profile and reject a changed recipient', async () => {
+  // Exercise the service functions with a disposable vault. Only session/storage and routing are simulated.
+  const { readFileSync } = await import('node:fs');
+  const { default: ts } = await import('typescript');
+  const { randomUUID } = await import('node:crypto');
+  const { requirePositiveInteger, requireText } = await import('./businessValidation.ts');
+  const source = ts.createSourceFile('service.ts', readFileSync(new URL('../protectedRegistry/service.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
+  const names = ['companyKey', 'requireMoney', 'requireIsoDate', 'activeCreditApplied', 'availableCredit',
+    'updateProtectedInvoiceStatus', 'getProtectedCompanyProfile', 'recordProtectedPayment', 'reverseProtectedPayment',
+    'applyProtectedCredit', 'reverseProtectedCredit'];
+  const functions = source.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text ?? ''));
+  const code = ts.transpileModule(functions.map(node => node.getText(source)).join('\n').replaceAll('export ', ''),
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  let vault = createEmptyProtectedVault();
+  let external = 'alpha';
+  const companyKey = 'vrbaker:alpha';
+  vault.assignments.push({ companyKey, companyName: 'Alpha', localCompanyId: 88, assignedAt: '' });
+  const invoice = { companyId: 88, companyKey, issuerCode: 'goodness', invoiceDate: '2026-09-21',
+    paidAmount: 0, creditedAmount: 0, status: 'unpaid', sequenceNumber: 1 };
+  vault.invoices.push({ ...invoice, id: 'one', totalAmount: 20.25 } as any,
+    { ...invoice, id: 'two', totalAmount: 10, sequenceNumber: 2 } as any,
+    { ...invoice, id: 'other', issuerCode: 'vatra', totalAmount: 90 } as any);
+  const deps = {
+    requirePositiveInteger, requireText, randomUUID, protectedCompanyProfile,
+    db: { prepare: () => ({ get: () => ({ id: 1, supabase_company_id: external }) }) },
+    freshSession: async () => ({ vault }),
+    mutate: async (_sender: number, op: string, _event: string, apply: (copy: typeof vault, op: string) => void) => {
+      const copy = structuredClone(vault);
+      apply(copy, op);
+      vault = copy;
+      return vault;
+    },
+  };
+  const service = new Function(...Object.keys(deps), code + '\nreturn {' + names.join(',') + '}')(...Object.values(deps));
+  const read = () => service.getProtectedCompanyProfile(1, 1, companyKey);
+  const payment = { companyKey, companyId: 1, issuerCode: 'goodness', paymentDate: '2026-09-21', method: 'cash', amount: 34.75 };
+  await service.recordProtectedPayment(1, payment, 'pay');
+  const paid = await read();
+  assert.deepEqual(paid.invoices.map((row:any) => row.outstanding), [0, 0, 90]);
+  assert.equal(paid.balances[0].available, 4.5);
+  assert.equal(paid.payments.length, 3);
+  const advance = paid.payments.find((row:any) => !row.invoiceId);
+  await service.reverseProtectedPayment(1, paid.payments.find((row:any) => row.invoiceId === 'two').id, 'Test', 'undo');
+  const { application } = await service.applyProtectedCredit(1, { invoiceId: 'two', amount: 4.5, reason: 'Test' }, 'apply');
+  assert.equal((await read()).invoices[0].outstanding, 5.5);
+  await assert.rejects(service.reverseProtectedPayment(1, advance.id, 'Test', 'invalid'), /utilizat/);
+  await service.reverseProtectedCredit(1, application.id, 'Test', 'undo-credit');
+  await service.reverseProtectedPayment(1, advance.id, 'Test', 'undo-advance');
+  const final = await read();
+  assert.equal(final.invoices[0].outstanding, 10);
+  assert.equal(final.balances.length, 0);
+  assert.equal(final.payments.filter((row:any) => !row.reversedAt).length, 1);
+  external = 'beta';
+  vault.assignments.push({ companyKey: 'vrbaker:beta', localCompanyId: 1, companyName: 'Beta', assignedAt: '' });
+  const before = structuredClone(vault);
+  await assert.rejects(service.recordProtectedPayment(1, payment, 'wrong-recipient'), /clientului/);
+  assert.deepEqual(vault, before);
+});
+
+test('protected list and profile keep an assigned local balance separate from a linked client with the same number', () => {
+  const vault = createEmptyProtectedVault();
+  const client = { id: 1, name: 'A', companyKey: 'vrbaker:a', assigned: true };
+  vault.assignments.push({ companyKey: 'local:1', localCompanyId: 1, companyName: 'Local', assignedAt: '' });
+  vault.invoices.push({ id: 'one', companyId: 1, companyKey: 'local:1', status: 'unpaid', totalAmount: 13,
+    paidAmount: 0, creditedAmount: 0, invoiceDate: '2026-09-21' } as any);
+  for (const expected of [0, 13]) {
+    const profile = protectedCompanyProfile(vault, client.id, client.companyKey);
+    assert.equal(orderProtectedCompanies([client], displayInvoices(vault))[0].outstanding, expected);
+    assert.equal(profile.invoices.reduce((sum, invoice) => sum + invoice.outstanding, 0), expected);
+    vault.assignments.length = 0;
+  }
 });

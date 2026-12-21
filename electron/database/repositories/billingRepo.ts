@@ -300,8 +300,13 @@ export function getAllCompaniesAndStoresForRouting() {
   return companiesAndStores(db);
 }
 
-function companiesAndStores(db: typeof import('../db').db,
-  onAmounts?: (amounts: ReturnType<typeof getInvoiceFinancialsBatch>) => void) {
+// The protected client picker calculates its balances from the unlocked vault.
+// Never load the normal ledger for this directory or expose it through normal IPC.
+export function getProtectedCompanyDirectory() {
+  return companyDirectory(db);
+}
+
+function companyDirectory(db: typeof import('../db').db) {
   const companies = db.prepare(`
     SELECT c.*, bi.legal_name AS issuer_name, bi.code AS issuer_code, bi.color AS issuer_color,
            bi.is_default AS issuer_is_default
@@ -314,6 +319,13 @@ function companiesAndStores(db: typeof import('../db').db,
   const retired = retiredLegacyCompanyIds(db);
   const storesByCompany = new Map<number, any[]>();
   for (const store of stores) { const list=storesByCompany.get(store.company_id)||[]; list.push(store); storesByCompany.set(store.company_id,list); }
+  return flagPossibleCompanyDuplicates(companies.filter(c => !retired.has(c.id)))
+    .map(company => ({ ...company, stores: storesByCompany.get(company.id) ?? [] }));
+}
+
+function companiesAndStores(db: typeof import('../db').db,
+  onAmounts?: (amounts: ReturnType<typeof getInvoiceFinancialsBatch>) => void) {
+  const companies = companyDirectory(db);
   // Credits can only reduce the amount due. Fully paid invoices cannot
   // contribute to the list totals, even when they have historical credits.
   const open = db.prepare("SELECT i.id,s.company_id FROM invoices i JOIN stores s ON s.id=i.store_id WHERE i.status!='cancelled' AND i.total_amount>COALESCE(i.paid_amount,0) AND COALESCE(s.is_one_off,0)=0").all() as {id:number;company_id:number}[];
@@ -324,8 +336,7 @@ function companiesAndStores(db: typeof import('../db').db,
   const creditsByCompany = new Map<number,any[]>();
   const credits=db.prepare(`SELECT cic.company_id,cic.issuer_id,cic.balance,bi.legal_name AS issuer_name,bi.code AS issuer_code,bi.color AS issuer_color FROM company_issuer_credits cic JOIN billing_issuers bi ON bi.id=cic.issuer_id ORDER BY bi.is_default DESC,bi.legal_name`).all() as any[];
   for(const {company_id,...credit} of credits){const list=creditsByCompany.get(company_id)||[];list.push(credit);creditsByCompany.set(company_id,list);}
-  return flagPossibleCompanyDuplicates(companies.filter(c=>!retired.has(c.id))).map(c => {
-    const compStores = storesByCompany.get(c.id)||[];
+  return companies.map(c => {
     const unpaidInvoicesCount = totals.get(c.id)?.count||0;
     const unpaidTotal = totals.get(c.id)?.amount||0;
 
@@ -333,7 +344,6 @@ function companiesAndStores(db: typeof import('../db').db,
       ...c,
       credit_balance: c.credit_balance || 0,
       issuerCredits: creditsByCompany.get(c.id)||[],
-      stores: compStores,
       unpaidInvoicesCount,
       unpaidTotal
     };

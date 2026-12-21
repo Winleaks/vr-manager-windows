@@ -515,3 +515,21 @@ test('one payment split across invoices and an advance invalidates every cached 
     assert.equal(db.pragma('integrity_check',{simple:true}),'ok');
   } finally {db.close();}
 });
+
+test('protected company directory keeps routing and store details without aggregating normal balances', () => {
+  const reads: string[] = [];
+  const {db,repo} = fixture(sql => reads.push(sql));
+  try {
+    visibility.replaceNormalBillingVisibility(db,[2]);
+    const fields = (rows:any[]) => rows.map(({id,name,stores,issuer_name,supabase_company_id}) =>
+      ({id,name,stores,issuer_name,supabase_company_id}));
+    const expected = fields(repo.getAllCompaniesAndStoresForRouting());
+    reads.length = 0;
+    const directory = repo.getProtectedCompanyDirectory();
+    assert.deepEqual(fields(directory), expected);
+    assert.equal(directory.length, 2);
+    assert.equal(reads.some(sql => /FROM (invoices|invoice_credit_applications|company_issuer_credits|credit_note_invoice_links)\b/i.test(sql)), false);
+    assert.equal(repo.getAllCompaniesAndStores().length, 1);
+    assert.equal(repo.getCompanyProfileDetails(2), null);
+  } finally { db.close(); }
+});
