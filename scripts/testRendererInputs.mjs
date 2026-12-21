@@ -127,7 +127,7 @@ if (serveOnly) {
     await page.evaluate(() => {
       const registry = window.desktopApi.protectedRegistry;
       window.profileReads = [];
-      for (const name of ['getInvoices', 'getPayments', 'getCreditBalances', 'getCreditNotes']) {
+      for (const name of ['getCompanyProfile', 'getCompanies', 'getInvoices', 'getPayments', 'getCreditBalances', 'getCreditNotes', 'getCreditApplications']) {
         const read = registry[name];
         registry[name] = (...args) => { window.profileReads.push(name); return read(...args); };
       }
@@ -136,9 +136,9 @@ if (serveOnly) {
     await page.getByText('#TEST-P1', { exact: true }).waitFor();
     const reads = () => page.evaluate(() => window.profileReads.splice(0));
     const initialReads = await reads();
-    const group = ['getInvoices', 'getPayments', 'getCreditBalances', 'getCreditNotes'];
-    // The development fixture uses React StrictMode, which mounts effects twice.
-    assert.deepEqual(initialReads, [...group, ...group]);
+    const group = ['getCompanyProfile'];
+    // Both StrictMode mounts consume the same click.
+    assert.deepEqual(initialReads, group);
     await page.getByRole('button', { name: 'Reîncarcă facturile' }).click();
     assert.deepEqual(await reads(), group);
     assert.equal(await page.getByText('#OTHER-2', { exact: true }).count(), 0);
@@ -152,6 +152,46 @@ if (serveOnly) {
     await page.getByText('Salvarea criptată este păstrată (test).').waitFor();
     await page.getByRole('button', { name: 'Reîncearcă', exact: true }).focus(); await page.keyboard.press('Enter');
     await page.waitForFunction(() => window.__inputTest.calls.includes('retry-protected-sync'));
+    await page.getByRole('button', { name: 'Istoric încasări', exact: true }).click();
+    assert.deepEqual(await reads(), [], 'opening payments reuses the profile');
+    await page.evaluate(() => {
+      const api = window.desktopApi.protectedRegistry;
+      const read = api.getCompanyProfile;
+      window.savedAmounts = [];
+      let fail = false;
+      api.recordPayment = async ({ amount, companyId }) => {
+        if (companyId !== 1) throw new Error('wrong client');
+        window.savedAmounts.push(amount);
+        fail = window.savedAmounts.length === 2;
+      };
+      api.getCompanyProfile = async (...args) => {
+        const snapshot = structuredClone(await read(...args));
+        if (fail) { fail = false; throw new Error('Simulated failure'); }
+        for (const amount of window.savedAmounts) {
+          snapshot.invoices[0].paidAmount += amount;
+          snapshot.invoices[0].outstanding -= amount;
+          snapshot.payments.push({ ...snapshot.payments[0], id: String(amount), amount });
+        }
+        return snapshot;
+      };
+    });
+    const totals = page.getByRole('region', { name: 'Situație financiară client' });
+    for (const amount of ['4', '11']) {
+      await page.getByLabel('Suma încasării în GBP').fill(amount);
+      await page.getByRole('button', { name: 'Înregistrează', exact: true }).click();
+      if (amount === '11') {
+        await page.getByText(/Operațiunea a fost salvată/).waitFor();
+        assert.equal(await totals.count(), 0);
+        await page.getByRole('alert').filter({ hasText: 'Simulated failure' }).getByRole('button').click();
+      }
+      await totals.getByText(amount === '4' ? '£11.00' : '£0.00', { exact: true }).waitFor();
+      const active = totals.getByText('Încasări active', { exact: true }).locator('../..');
+      await active.getByText(amount === '4' ? '£14.00' : '£25.00', { exact: true }).waitFor();
+      assert.equal(await page.locator('option[value="fixture-invoice"]').count(), amount === '4' ? 1 : 0);
+      assert.deepEqual(await reads(), amount === '4' ? group : [...group, ...group]);
+    }
+    assert.deepEqual(await page.evaluate(() => window.savedAmounts), [4, 11]);
+    console.log('PASS protected profile payments, single snapshot, failed refresh and read-only retry');
     console.log('PASS protected background sync: visible pending/error/synced, navigation and input focus retained, keyboard retry');
     await open('sync');
     await page.getByText(/Salvat local — PDF-uri neconfirmate/).waitFor();

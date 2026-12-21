@@ -23,6 +23,7 @@ import {
   deleteProtectedTestInvoice,
   getProtectedManualInvoiceData,
   getProtectedRegistryOverview,
+  getProtectedCompanyProfile,
   listProtectedInvoices,
   listProtectedPayments,
   listProtectedCreditNotes,
@@ -109,6 +110,7 @@ export function registerProtectedRegistryHandlers() {
   handleTrustedIpc('protectedRegistry:createAllWeekly', (event, data) => createAllProtectedWeeklyInvoices(event.sender.id, data?.startDate, data?.endDate, data?.operationId));
   handleTrustedIpc('protectedRegistry:getManualData', (event) => getProtectedManualInvoiceData(event.sender.id));
   handleTrustedIpc('protectedRegistry:createManualInvoice', (event, data) => createProtectedManualInvoice(event.sender.id, data, data?.operationId));
+  handleTrustedIpc('protectedRegistry:getCompanyProfile', (event, id, key) => getProtectedCompanyProfile(event.sender.id, id, key));
   handleTrustedIpc('protectedRegistry:getInvoices', (event) => listProtectedInvoices(event.sender.id));
   handleTrustedIpc('protectedRegistry:cancelInvoice', (event, data) => cancelProtectedInvoice(event.sender.id, data?.invoiceId, data?.reason, data?.operationId));
   handleTrustedIpc('protectedRegistry:reissueInvoice', (event, data) => reissueProtectedInvoice(event.sender.id, data?.invoiceId, data?.operationId));
@@ -116,7 +118,7 @@ export function registerProtectedRegistryHandlers() {
   handleTrustedIpc('protectedRegistry:recordPayment', (event, data) => recordProtectedPayment(event.sender.id, data, data?.operationId));
   handleTrustedIpc('protectedRegistry:getPayments', (event) => listProtectedPayments(event.sender.id));
   handleTrustedIpc('protectedRegistry:reversePayment', (event, data) => reverseProtectedPayment(event.sender.id, data?.id, data?.reason, data?.operationId));
-  handleTrustedIpc('protectedRegistry:getCreditNoteDraft', (event) => getProtectedCreditNoteDraft(event.sender.id));
+  handleTrustedIpc('protectedRegistry:getCreditNoteDraft', (event, companyId) => getProtectedCreditNoteDraft(event.sender.id, companyId));
   handleTrustedIpc('protectedRegistry:createCreditNote', (event, data) => createProtectedCreditNote(event.sender.id, data, data?.operationId));
   handleTrustedIpc('protectedRegistry:getCreditNotes', (event) => listProtectedCreditNotes(event.sender.id));
   handleTrustedIpc('protectedRegistry:cancelCreditNote', (event, data) => cancelProtectedCreditNote(event.sender.id, data?.id, data?.reason, data?.acknowledgeAccountingRisk, data?.operationId));

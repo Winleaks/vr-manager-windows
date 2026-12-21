@@ -18,6 +18,7 @@ import { protectedInvoiceOutstanding } from './invoiceOutstanding.ts';
 import { protectedStatementReport, validateProtectedStatement } from './statement.ts';
 import { generateStatementPdf } from '../reports/statementPdf.ts';
 import type { ProtectedStatementInput } from '../../src/shared/protectedStatement.ts';
+import { displayInvoices, displayApplications, displayBalances, displayNotes, protectedCompanyProfile } from './companyProfile.ts';
 import { protectedPaymentDisplay } from './paymentDisplay.ts';
 import { prepareTransferredPortalDocuments, prepareProtectedBillingDeliveries, publishProtectedBillingVault, protectedPublicationCompanyIds, queueNormalPublicationAfterProtected } from './billingPublication.ts';
 import { invoicePaymentTerms } from '../../src/shared/invoicePaymentTerms.ts';
@@ -1636,9 +1637,15 @@ export async function createProtectedManualInvoice(webContentsId: number, input:
 
 export async function listProtectedInvoices(webContentsId: number) {
   const session = await freshSession(webContentsId);
-  return [...session.vault.invoices].sort((a, b) => b.invoiceDate.localeCompare(a.invoiceDate) || b.sequenceNumber - a.sequenceNumber)
-    .map(invoice => ({ ...invoice, appliedCredit: activeCreditApplied(session.vault, invoice.id),
-      outstanding: invoice.status === 'cancelled' ? 0 : Math.max(0, invoice.totalAmount - invoice.paidAmount - invoice.creditedAmount - activeCreditApplied(session.vault, invoice.id)) }));
+  return displayInvoices(session.vault);
+}
+
+export async function getProtectedCompanyProfile(webContentsId: number, id: unknown, key: unknown) {
+  const { vault } = await freshSession(webContentsId);
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || typeof key !== 'string' || !key.trim()) {
+    throw new Error('Client invalid.');
+  }
+  return protectedCompanyProfile(vault, id, key);
 }
 
 export async function getProtectedInvoiceForEdit(webContentsId: number, invoiceId: string) {
@@ -2070,9 +2077,9 @@ function applyProtectedStockReturns(note: ProtectedCreditNote, reverse = false) 
   })();
 }
 
-export async function getProtectedCreditNoteDraft(webContentsId: number) {
+export async function getProtectedCreditNoteDraft(webContentsId: number, companyId?: number) {
   const session = await freshSession(webContentsId);
-  return session.vault.invoices.filter((invoice) => invoice.status !== 'cancelled' && invoice.creditedAmount < invoice.totalAmount - 0.005).map((invoice) => ({
+  return session.vault.invoices.filter((invoice) => (companyId === undefined || invoice.companyId === companyId) && invoice.status !== 'cancelled' && invoice.creditedAmount < invoice.totalAmount - 0.005).map((invoice) => ({
     ...invoice,
     creditApplied: activeCreditApplied(session.vault, invoice.id),
     outstanding: Math.max(0, invoice.totalAmount - invoice.paidAmount - invoice.creditedAmount - activeCreditApplied(session.vault, invoice.id)),
@@ -2192,7 +2199,7 @@ function localTodayIso() {
 
 export async function listProtectedCreditNotes(webContentsId: number) {
   const session = await freshSession(webContentsId);
-  return [...session.vault.creditNotes].sort((a, b) => b.issueDate.localeCompare(a.issueDate) || b.sequenceNumber - a.sequenceNumber);
+  return displayNotes(session.vault);
 }
 
 export async function deleteProtectedTestCreditNote(webContentsId: number, idInput: unknown, confirmationInput: unknown, operationId: unknown) {
@@ -2304,27 +2311,12 @@ export async function reverseProtectedCredit(webContentsId: number, idInput: unk
 
 export async function getProtectedCreditBalances(webContentsId: number) {
   const session = await freshSession(webContentsId);
-  return session.vault.assignments.flatMap((assignment) => (['goodness', 'vatra'] as ProtectedIssuerCode[]).map((issuerCode) => ({
-    companyKey: assignment.companyKey,
-    companyId: assignment.localCompanyId,
-    companyName: assignment.companyName,
-    issuerCode,
-    available: availableCredit(session.vault, assignment.companyKey, issuerCode),
-    entries: session.vault.creditEntries.filter(entry => entry.companyKey === assignment.companyKey && entry.issuerCode === issuerCode),
-  }))).filter((row) => row.available > 0.005 || row.entries.length > 0);
+  return displayBalances(session.vault);
 }
 
 export async function listProtectedCreditApplications(webContentsId: number) {
   const session = await freshSession(webContentsId);
-  return [...session.vault.creditApplications]
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .map((application) => ({
-      ...application,
-      companyName: session.vault.assignments.find((entry) => entry.companyKey === application.companyKey)?.companyName
-        || session.vault.invoices.find((invoice) => invoice.companyKey === application.companyKey)?.companyName
-        || 'Companie istorică',
-      invoiceReference: session.vault.invoices.find((invoice) => invoice.id === application.invoiceId)?.reference || '-',
-    }));
+  return displayApplications(session.vault);
 }
 
 async function protectedPdfToTemporaryFile(webContentsId: number, type: 'invoice' | 'credit-note', id: string) {

@@ -176,6 +176,18 @@ if (new URLSearchParams(location.search).has('navigation')) {
   if (new URLSearchParams(location.search).get('case') === 'navigation') location.hash = '/facturare/clienti';
 }
 
+const registryFixture = { ...window.desktopApi.protectedRegistry };
+window.desktopApi.protectedRegistry.getCompanyProfile = async (id: number, key: string) => {
+  const belongs = (row: any) => row.companyId === id;
+  return {
+    invoices: (await registryFixture.getInvoices()).filter(belongs),
+    payments: (await registryFixture.getPayments()).filter(belongs),
+    balances: (await registryFixture.getCreditBalances()).filter(belongs),
+    notes: (await registryFixture.getCreditNotes()).filter(belongs),
+    applications: (await registryFixture.getCreditApplications()).filter((row: any) => row.companyKey === key),
+  };
+};
+
 const [{ BillingCreditNotes }, { ProtectedRegistry }, { BillingClients }, { InvoiceEditorModal }, { SettingsEntities }, { SyncBanners }, { BillingLayout }, { BillingManualInvoice }, { ProtectedTransferModal }] = await Promise.all([
   import('../../src/pages/BillingCreditNotes'), import('../../src/pages/ProtectedRegistry'),
   import('../../src/pages/BillingClients'), import('../../src/components/InvoiceEditorModal'),
