@@ -454,3 +454,41 @@ test('profile reuses list amounts only until a write or a visibility change', ()
     assert.throws(()=>repo.getCompanyProfileDetails(2),/Vizibilitatea/);
   } finally { db.close(); }
 });
+
+test('cached client list, profile and ledger agree after partial payment, settlement and advance', () => {
+  const {db,repo}=fixture();
+  try {
+    visibility.replaceNormalBillingVisibility(db,[2]);
+    const check=(due:number,credit:number)=>{
+      const profile=repo.getCompanyProfileDetails(1);
+      const listed=repo.getAllCompaniesAndStores()[0];
+      assert.equal(profile.stats.totalUnpaid,due);
+      assert.equal(profile.stats.totalPaid,90-due);
+      assert.equal(profile.stats.totalCredited,10);
+      assert.equal(profile.invoices[0].outstanding,due);
+      assert.equal(listed.unpaidTotal,due);
+      assert.equal(listed.unpaidInvoicesCount,due ? 1 : 0);
+      assert.equal(listed.credit_balance,credit);
+      assert.equal(profile.company.credit_balance,credit);
+      assert.equal(profile.issuerCredits.find((c:any)=>c.issuer_id===1)?.balance ?? 0,credit);
+      assert.equal(profile.creditLedger.entries.reduce((n:number,c:any)=>n+c.available_amount,0),credit);
+      assert.equal(repo.getCompanyProfileDetails(1).stats.totalUnpaid,due);
+      const receipts=repo.getPaymentReport('2026-09-01','2026-09-30');
+      assert.equal(receipts.reduce((n:number,r:any)=>n+r.amount,0),90-due+credit);
+    };
+    const pay=(amount:number)=>repo.recordCompanyPayment({companyId:1,issuerId:1,amount,paymentDate:'2026-09-21',method:'cash'});
+    check(70,0);
+    pay(12.25);
+    check(57.75,0);
+    assert.throws(()=>db.transaction(()=>{pay(57.75);throw Error('rollback');})(),/rollback/);
+    check(57.75,0);
+    pay(57.75);
+    check(0,0);
+    pay(9.50);
+    check(0,9.50);
+    const advance=repo.getCompanyProfileDetails(1).payments.find((p:any)=>p.invoice_id===null);
+    repo.deletePayment({id:advance.id,expectedRevision:advance.edit_revision,expectedAmount:9.50,reason:'Test removal',operationId:randomUUID()});
+    check(0,0);
+    assert.equal(db.pragma('integrity_check',{simple:true}),'ok');
+  } finally {db.close();}
+});

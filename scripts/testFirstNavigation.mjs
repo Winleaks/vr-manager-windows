@@ -108,6 +108,8 @@ try {
    return Math.round(performance.now()-start);
   });
   await page.getByText('#VISIT-'+visit+'-0',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Încasează această factură'}).isDisabled(),true);
+  assert.equal(await page.getByRole('button',{name:'Înregistrează Încasare Plată'}).isDisabled(),true);
   console.log('Client visit',visit,ms,'ms to first invoice row (mock IPC)');
   for(const [name,count] of [['Toate Facturile',501],['Istoric Încasări',500],['Magazine Arondate',0],['Registru Credit',0],['Facturi Restante',1]]){
    await page.getByRole('button',{name:new RegExp(name)}).click();
@@ -174,6 +176,56 @@ try {
  assert.equal(updated.paymentDate,'2026-09-23');
  assert.equal(updated.amount,25.75);
  console.log('PASS payment history methods and date-only card correction without adding a bank');
+ // Hold the profile read after commit. The previous balance must not be actionable.
+ const backToList=page.getByText('Înapoi la lista de clienți');
+ await backToList.click();
+ await card.waitFor();
+ await page.evaluate(()=>{
+  const api=window.desktopApi.billing,company={id:1,name:'Test Company',issuer_id:1};
+  window.receipts=[];
+  let paid=0;
+  api.getAllCompaniesAndStores=async()=>[{...company,stores:[],unpaidTotal:50-paid,unpaidInvoicesCount:paid<50?1:0}];
+  api.getCompanyProfile=async()=>{
+   if(window.holdBalance)await new Promise(resolve=>{window.releaseBalance=resolve;});
+   if(window.failBalance)throw Error('Balance read failed');
+   return {company,stores:[],payments:[],issuers:[{id:1,legal_name:'Test issuer',is_active:1}],
+    invoices:[{id:3,invoice_number:'BAL-3',invoice_date:'2030-06-01',issuer_id:1,total_amount:50,paid_amount:paid,
+      outstanding:50-paid,cashPaid:paid,status:paid===50?'paid':'partial'}]};
+  };
+  api.recordCompanyPayment=async input=>{window.receipts.push(input);paid+=input.amount;};
+ });
+ await card.click();
+ await page.getByRole('button',{name:/Facturi Restante/}).click();
+ const takePayment=page.getByRole('button',{name:'Încasează această factură'});
+ await takePayment.click();
+ await page.getByPlaceholder('0.00').fill('12.25');
+ await page.evaluate(()=>window.holdBalance=true);
+ const confirm=page.getByRole('button',{name:'Confirmă Încasarea'});
+ await confirm.evaluate(el=>{el.click();el.click();});
+ await page.waitForFunction(()=>!!window.releaseBalance);
+ assert.equal(await takePayment.count(),0);
+ const receipts=await page.evaluate(()=>window.receipts);
+ assert.equal(receipts.length,1);
+ assert.equal(receipts[0].amount,12.25);
+ assert.equal(receipts[0].invoiceId,3);
+ assert.equal(receipts[0].paymentDate,'2030-07-03');
+ await page.evaluate(()=>{window.holdBalance=false;window.releaseBalance();});
+ const balance=page.getByText('Restanță Totală Curentă').locator('..');
+ await balance.getByText('£37.75',{exact:true}).waitFor();
+ await backToList.click();
+ await page.getByText(/neachitate .*37.75/).waitFor();
+ await card.click();
+ await takePayment.click();
+ assert.equal(await page.getByPlaceholder('0.00').inputValue(),'37.75');
+ await page.evaluate(()=>window.failBalance=true);
+ await confirm.click();
+ await page.getByText(/Operațiunea a fost salvată. Redeschide fișa/).waitFor();
+ await page.getByText('Fără restanțe',{exact:true}).waitFor();
+ await page.evaluate(()=>window.failBalance=false);
+ await card.click();
+ await balance.getByText('£0.00',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>window.receipts.length),2);
+ console.log('PASS committed balances, duplicate click lock, list refresh and failed post-payment read');
  await page.evaluate(()=>location.hash='/facturare/exporturi');
  await page.getByText('Exportă în Excel').waitFor();
  assert.equal(files.some(f=>/excel|workbook|pdf-/i.test(f)),false);

@@ -1,3 +1,4 @@
+import { format } from 'date-fns';
 import { notify } from '../utils/feedback';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { api } from '../shared/api';
@@ -115,7 +116,7 @@ export function BillingClients() {
     amount: '',
     method: 'cash',
     bankName: 'Barclays',
-    paymentDate: new Date().toISOString().split('T')[0],
+    paymentDate: format(new Date(), 'yyyy-MM-dd'),
     notes: ''
     ,issuerId: ''
   });
@@ -153,7 +154,7 @@ export function BillingClients() {
     return () => { current = false; };
   }, [selectedCompanyId, loading, listVersion]);
 
-  const loadCompanyProfile = useCallback(async (companyId: number) => {
+  const loadCompanyProfile = useCallback(async (companyId: number, afterWrite = false) => {
     const request = Symbol();
     profileRequest.current = request;
     try {
@@ -161,10 +162,15 @@ export function BillingClients() {
       opening.current = null;
       const data = await (pending?.id === companyId ? pending.read : api.billing.getCompanyProfile(companyId));
       if (request !== profileRequest.current) return;
-      if (!data) throw new Error('Profilul nu mai este disponibil.');
+      if (data?.company?.id !== companyId) throw new Error('Profilul nu mai este disponibil.');
       setProfileData(data);
     } catch (e) {
-      if (request === profileRequest.current) { setProfileData(null); setSelectedCompanyId(null); notify(e instanceof Error ? e.message : 'Profilul nu poate fi încărcat.'); }
+      if (request === profileRequest.current) {
+        setProfileData(null);
+        setSelectedCompanyId(null);
+        notify(afterWrite ? 'Operațiunea a fost salvată. Redeschide fișa pentru a verifica soldul înainte de altă operațiune.'
+          : e instanceof Error ? e.message : 'Profilul nu poate fi încărcat.');
+      }
       console.error('Eroare încărcare profil companie:', e);
     }
   }, [setSelectedCompanyId]);
@@ -186,7 +192,11 @@ export function BillingClients() {
 
   const refreshAfterWrite = async (companyId: number) => {
     setListVersion(value => value + 1);
-    if (openCompany.current === companyId) await loadCompanyProfile(companyId);
+    if (openCompany.current === companyId) {
+      // The write committed. No action should use the pre-payment balance.
+      setProfileData(null);
+      await loadCompanyProfile(companyId, true);
+    }
   };
 
   const handleSyncWithServer = async () => {
@@ -232,7 +242,7 @@ export function BillingClients() {
       amount: initialAmount,
       method: 'cash',
       bankName: 'Barclays',
-      paymentDate: new Date().toISOString().split('T')[0],
+      paymentDate: format(new Date(), 'yyyy-MM-dd'),
       notes: invoice ? `Încasare factura #${invoice.invoice_number}` : ''
       ,issuerId: String(invoice?.issuer_id || (profileIssuerFilter !== 'all' ? profileIssuerFilter : profileData?.company?.issuer_id) || '')
     });
@@ -323,7 +333,7 @@ export function BillingClients() {
 
   const handleSubmitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!profileData?.company?.id || paymentPending.current) return;
+    if (!isWriter || !profileData?.company?.id || paymentPending.current) return;
 
     const numericAmount = parseFloat(paymentForm.amount);
     if (isNaN(numericAmount) || numericAmount <= 0) {
@@ -424,8 +434,7 @@ export function BillingClients() {
           key={editingInvoiceId}
           invoiceId={editingInvoiceId}
           onClose={() => setEditingInvoiceId(null)}
-          onSaved={(saved, message) => {
-            setProfileData((previous: any) => ({ ...previous, invoices: previous.invoices.map((inv: any) => inv.id === saved.id ? saved : inv) }));
+          onSaved={(_saved, message) => {
             setEditingInvoiceId(null);
             setInvoiceNotice(message);
             void refreshAfterWrite(selectedCompanyId);
@@ -439,7 +448,7 @@ export function BillingClients() {
           <div className="flex items-center gap-3">
             <select value={profileIssuerFilter} onChange={(e) => setProfileIssuerFilter(e.target.value)} className="border border-slate-200 bg-white rounded-xl px-3 py-3 text-sm font-semibold"><option value="all">Toate societățile</option>{(profileData.issuers || []).map((issuer: any) => <option key={issuer.id} value={issuer.id}>{issuer.legal_name}</option>)}</select>
             <button
-              disabled={isSubmittingPayment}
+              disabled={!isWriter || isSubmittingPayment}
               onClick={() => handleOpenPaymentModal(null)}
               className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-3 rounded-xl font-bold transition-colors shadow-md shadow-emerald-600/20"
             >
@@ -623,7 +632,7 @@ export function BillingClients() {
                                 <InvoiceDocumentActions invoiceId={inv.id} status={inv.status} size="compact" preparePdf={() => prepareInvoicePdf(inv)} />
                             {invoiceEditAction(inv)}
                                 <button
-                                  disabled={isSubmittingPayment}
+                                  disabled={!isWriter || isSubmittingPayment}
                                   onClick={() => handleOpenPaymentModal(inv)}
                                   className="ml-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 px-3.5 py-1.5 rounded-lg font-semibold text-xs transition-colors"
                                 >
