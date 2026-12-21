@@ -84,3 +84,26 @@ test('only the reviewed profile query retains the installed visibility schema id
     assert.equal(compatibilityIdForFile(file, changed), changed);
   }
 });
+
+test('0.1.171 accepts only the reviewed 0.1.170 runtime and cannot select an installer', () => {
+  const files = [
+    ['electron/database/billingPublication.ts', 'e1bd2512955518d3b78dd3cd496c907cf5f96b16409794c8d007d754c8d070a7', '09bc89ef6c6d1fab559e85a7ba4f04527c6d010890a68d794b61902c4a0abc00'],
+    ['electron/database/creditNotes.ts', '9c81e51575a309518b0ae2e7748507f872db3b357b24dcf83c9f043801cb8620', '38e00b0a049b78a59ada1931a6439f8f8f882e82add0d9bfa5707bb20ce7e8df'],
+    ['electron/database/invoicePaymentTerms.ts', '69a5e77631ca66d529d1582de916ee8fb50f6d3303b4e4ff47426979eaf9093b', 'a453a4b39baf0c7ac41ae66012d39c69c4fcc595823b40a52cdf25b0c4eab08f'],
+    ['electron/database/repositories/billingTransactions.ts', 'de4a6d5e289d87b828a7d792a53793d2556a961b98d8606e30e9c3d83ab31f31', 'ff8af2904aefae023f4a0c7cac6655087e68ee962526f57412aca2b06c3c2dac'],
+    ['electron/database/schema.ts', '67c887a191bbe63c2461a31800e40ee978d84863bec36de30d19bec61ece443b', '343c793ed1823b16af4cb9a04da077500946b525645b8df18e00bf7518b4f15d'],
+  ];
+  for (const [file, lf, crlf] of files) {
+    const source = readFileSync(new URL('../../' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+    for (const [bytes, expected] of [[source, lf], [source.replaceAll('\n', '\r\n'), crlf]]) {
+      assert.equal(compatibilityIdForFile(file, hash(bytes)), expected);
+      const changed = hash(bytes + 'ALTER TABLE invoices ADD COLUMN extra TEXT;');
+      assert.equal(compatibilityIdForFile(file, changed), changed);
+    }
+  }
+  const previous = { version: '0.1.170', runtime: 'installed' };
+  assert.equal(compatibility.updateMode('0.1.171', 'installed', previous), 'components');
+  for (const invalid of [undefined, { ...previous, version: '0.1.169' }, { ...previous, runtime: 'different' }]) {
+    assert.throws(() => compatibility.updateMode('0.1.171', 'installed', invalid), /requires the compatible signed/);
+  }
+});

@@ -48,3 +48,32 @@ test('an invoice replay must match the original product, quantity and direction 
   assert.equal(db.prepare('SELECT current_stock FROM finished_products').pluck().get(),14);
  }finally{db.close();}
 });
+
+test('protected stock replay batches history and rolls back new movements on conflicting IDs', async t => {
+  const { replayPastryStock } = await import('../protectedRegistry/pastryStock.ts');
+  const { createEmptyProtectedVault } = await import('../protectedRegistry/types.ts');
+  const db = new Database(':memory:');
+  t.after(() => db.close());
+  db.exec(initialSchema);
+  db.exec("INSERT INTO finished_products(name,external_product_id,current_stock) VALUES('Pateu','p',1500)");
+  const vault = createEmptyProtectedVault();
+  const moves = Array.from({ length: 1000 }, (_, i) => ({ request: String(i), product: 'p', delta: 1 }));
+  vault.pastryMovements = [...moves, moves[499]];
+  const stock = () => db.prepare('SELECT current_stock FROM finished_products').pluck().get();
+  replayPastryStock(db, vault);
+  assert.equal(stock(), 500);
+  db.exec('UPDATE pastry_cash_events SET sent=1');
+  const prepare = t.mock.method(db, 'prepare');
+  replayPastryStock(db, vault);
+  assert.equal(prepare.mock.callCount(), 3);
+  assert.equal(stock(), 500);
+  const returned = { request: 'return', product: 'p', delta: -4 };
+  vault.pastryMovements = [returned, ...moves, { ...moves[0], delta: -1 }];
+  assert.throws(() => replayPastryStock(db, vault), /incompatibilă/);
+  assert.equal(stock(), 500);
+  vault.pastryMovements = [returned, returned, ...moves];
+  replayPastryStock(db, vault);
+  replayPastryStock(db, vault);
+  assert.equal(stock(), 504);
+  assert.equal(db.prepare('SELECT count(*) FROM pastry_cash_events WHERE sent=0').pluck().get(), 1);
+});

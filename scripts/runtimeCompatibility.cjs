@@ -5,6 +5,28 @@
 // revisions (LF and CRLF checkouts respectively). Never use for asset integrity.
 // Any other edit uses its own digest and triggers the standard runtime check.
 const equivalents = {
+  // Reviewed against 0.1.170. Only two optional indexes are added, with no
+  // changes to tables, triggers, migrations or the format of persisted data.
+  'electron/database/billingPublication.ts': {
+    '24c7941079158e3cf93605ef7abbebc7679fa9447899a6cf84d53bf2c4de6924': 'e1bd2512955518d3b78dd3cd496c907cf5f96b16409794c8d007d754c8d070a7',
+    '6535693bf8e523a97c2cc7515d3802b2ab38b3b510c56e3d5c690f6bdaa61cfb': '09bc89ef6c6d1fab559e85a7ba4f04527c6d010890a68d794b61902c4a0abc00'
+  },
+  'electron/database/creditNotes.ts': {
+    'c4d5189b9db7b9917ad0cec21044b50b89b1d03e26c741b31efd149624ceee98': '9c81e51575a309518b0ae2e7748507f872db3b357b24dcf83c9f043801cb8620',
+    '8581510c40a7b60b7030762654a5ac1626b654dc6d4170fc3af2742bb94d6a4d': '38e00b0a049b78a59ada1931a6439f8f8f882e82add0d9bfa5707bb20ce7e8df'
+  },
+  'electron/database/invoicePaymentTerms.ts': {
+    'f0935f85b37c899c4c1de35ad4a1f3606c088097312e207213313f5092c357e0': '69a5e77631ca66d529d1582de916ee8fb50f6d3303b4e4ff47426979eaf9093b',
+    'cfab690827867472f4e3bc5380ce12ff05a82fe30c1508e06c27ab16af7d330c': 'a453a4b39baf0c7ac41ae66012d39c69c4fcc595823b40a52cdf25b0c4eab08f'
+  },
+  'electron/database/repositories/billingTransactions.ts': {
+    '65961a6c685e18d2094457db26339b5485de6145058b46efac3210f1a484a2a3': 'de4a6d5e289d87b828a7d792a53793d2556a961b98d8606e30e9c3d83ab31f31',
+    '5a71dccd9e048b954845e7ef2d285eb7996eadaab3c961e1a9afc7c9ca428126': 'ff8af2904aefae023f4a0c7cac6655087e68ee962526f57412aca2b06c3c2dac'
+  },
+  'electron/database/schema.ts': {
+    '68b9f871cc5753fe89c279870eed6e3a1c20be5113afea1047f871910882ae33': '67c887a191bbe63c2461a31800e40ee978d84863bec36de30d19bec61ece443b',
+    '741eadf6dc675b6cdee1a1bee001c0b511309184c3dd70f8275e1b379b718108': '343c793ed1823b16af4cb9a04da077500946b525645b8df18e00bf7518b4f15d'
+  },
   // 0.1.170 schema and migrations unchanged. Only the read projection is scoped.
   'electron/database/normalBillingVisibility.ts': {
     'ad61eac13573f715bf0ba725c8e72086a3d82623e2117cc180011a5766e668fd': 'fd8cfd9485faa1e737de3e241da07eb4889ebef9074e1cba9d18ede6708356b7',
@@ -46,7 +68,7 @@ function lockForRuntimeId(lock) {
 // A component-only release must stop before CI can select the installer job.
 function updateMode(version, runtime, previous) {
   const mode = previous?.runtime === runtime ? 'components' : 'installer';
-  const required = { '0.1.168': '0.1.167', '0.1.169': '0.1.168', '0.1.170': '0.1.169' }[version];
+  const required = { '0.1.168': '0.1.167', '0.1.169': '0.1.168', '0.1.170': '0.1.169', '0.1.171': '0.1.170' }[version];
   if (required && (mode !== 'components' || previous?.version !== required)) {
     throw Error(`${version} requires the compatible signed ${required} component channel.`);
   }

@@ -38,6 +38,22 @@ export function stagePastryStock(db:Database.Database,before:ProtectedRegistryVa
 
 // Source invoice details stay encrypted. The stock queue sees only anonymous movements.
 export function replayPastryStock(db:Database.Database,vault:ProtectedRegistryVault) {
-  if(!vault.pastryMovements?.length)return;
-  db.transaction(()=>{for(const m of vault.pastryMovements!)queueInvoiceDelta(db,m.product,m.delta,m.request)})();
+  const movements = vault.pastryMovements;
+  if (!movements?.length) return;
+  db.transaction(() => {
+    for (let offset = 0; offset < movements.length; offset += 500) {
+      const batch = movements.slice(offset, offset + 500);
+      const rows = db.prepare(`SELECT request,product,kind,qty FROM pastry_cash_events
+        WHERE request IN (${batch.map(() => '?').join(',')})`).all(...batch.map(m => m.request)) as
+        { request: string; product: string; kind: string; qty: number }[];
+      const prior = new Map(rows.map(row => [row.request, row]));
+      for (const m of batch) {
+        const row = prior.get(m.request);
+        if (row && Number.isSafeInteger(m.delta) && row.product === m.product &&
+            row.kind === (m.delta > 0 ? 'invoice_sale' : 'invoice_return') && row.qty === Math.abs(m.delta)) continue;
+        // Recheck new or conflicting IDs, including duplicates within this batch.
+        queueInvoiceDelta(db, m.product, m.delta, m.request);
+      }
+    }
+  })();
 }

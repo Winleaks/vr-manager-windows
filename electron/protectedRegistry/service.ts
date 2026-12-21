@@ -18,7 +18,7 @@ import { protectedInvoiceOutstanding } from './invoiceOutstanding.ts';
 import { protectedStatementReport, validateProtectedStatement } from './statement.ts';
 import { generateStatementPdf } from '../reports/statementPdf.ts';
 import type { ProtectedStatementInput } from '../../src/shared/protectedStatement.ts';
-import { invoiceBalanceRows, displayInvoices, displayApplications, displayBalances, displayNotes, invoiceListRows, protectedCreditDraft, viewerCompanies, protectedCompanyProfile } from './companyProfile.ts';
+import { invoiceAmounts, invoiceBalanceRows, displayInvoices, displayApplications, displayBalances, displayNotes, invoiceListRows, protectedCreditDraft, viewerCompanies, protectedCompanyProfile } from './companyProfile.ts';
 import { protectedPaymentDisplay } from './paymentDisplay.ts';
 import { prepareTransferredPortalDocuments, prepareProtectedBillingDeliveries, publishProtectedBillingVault, protectedPublicationCompanyIds, queueNormalPublicationAfterProtected } from './billingPublication.ts';
 import { invoicePaymentTerms } from '../../src/shared/invoicePaymentTerms.ts';
@@ -1938,13 +1938,14 @@ export async function recordProtectedPayment(webContentsId: number, input: any, 
       eligible.splice(eligible.indexOf(selected), 1);
       eligible.unshift(selected);
     }
+    const amounts = invoiceAmounts(next);
     for (const invoice of eligible) {
       if (remaining <= 0.005) break;
-      const due = Math.max(0, invoice.totalAmount - invoice.paidAmount - invoice.creditedAmount - activeCreditApplied(next, invoice.id));
+      const { outstanding: due, appliedCredit } = amounts(invoice);
       const allocated = Math.min(remaining, due);
       if (allocated <= 0.005) continue;
       invoice.paidAmount = Math.round((invoice.paidAmount + allocated) * 100) / 100;
-      updateProtectedInvoiceStatus(next, invoice);
+      updateProtectedInvoiceStatus(next, invoice, appliedCredit);
       const payment: ProtectedPayment = { id: randomUUID(), operationId: opId, companyKey: key, issuerCode, invoiceId: invoice.id, amount: allocated, paymentDate, method, notes, createdAt: new Date().toISOString(), reversedAt: null, reversalReason: null, testEntry: next.mode === 'test' };
       next.payments.push(payment); created.push(payment); remaining = Math.round((remaining - allocated) * 100) / 100;
     }
@@ -1994,9 +1995,9 @@ function availableCredit(vault: ProtectedRegistryVault, companyKeyValue: string,
   return Math.round(vault.creditEntries.filter((entry) => entry.companyKey === companyKeyValue && entry.issuerCode === issuerCode).reduce((sum, entry) => sum + entry.availableAmount, 0) * 100) / 100;
 }
 
-function updateProtectedInvoiceStatus(vault: ProtectedRegistryVault, invoice: ProtectedInvoice) {
+function updateProtectedInvoiceStatus(vault: ProtectedRegistryVault, invoice: ProtectedInvoice, applied?: number) {
   if (invoice.status === 'cancelled') return;
-  const settled = invoice.paidAmount + invoice.creditedAmount + activeCreditApplied(vault, invoice.id);
+  const settled = invoice.paidAmount + invoice.creditedAmount + (applied ?? activeCreditApplied(vault, invoice.id));
   invoice.status = settled >= invoice.totalAmount - 0.005 ? 'paid' : settled > 0.005 ? 'partial' : 'unpaid';
 }
 

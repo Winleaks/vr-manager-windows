@@ -1,7 +1,7 @@
 import type { ProtectedRegistryVault as Vault } from './types.ts';
 import { protectedPaymentDisplay } from './paymentDisplay.ts';
 
-function invoiceAmounts(vault: Vault) {
+export function invoiceAmounts(vault: Vault) {
   const assigned = new Set(vault.assignments.map(row => row.companyKey));
   const applied = new Map<string, number>();
   for (const row of vault.creditApplications) {

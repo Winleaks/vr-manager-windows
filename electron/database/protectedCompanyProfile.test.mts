@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createEmptyProtectedVault } from '../protectedRegistry/types.ts';
 import { orderProtectedCompanies } from '../../src/utils/protectedCompanyOrder.ts';
-import { displayInvoices, invoiceBalanceRows, protectedCompanyProfile } from '../protectedRegistry/companyProfile.ts';
+import { displayInvoices, invoiceAmounts, invoiceBalanceRows, protectedCompanyProfile } from '../protectedRegistry/companyProfile.ts';
 
 test('protected profile keeps historical invoices, separates issuers and reflects payments and reversals without mutating the vault', () => {
   const vault = createEmptyProtectedVault();
@@ -91,7 +91,7 @@ test('protected payment, advance, credit and reversals reconcile with the profil
     { ...invoice, id: 'two', totalAmount: 10, sequenceNumber: 2 } as any,
     { ...invoice, id: 'other', issuerCode: 'vatra', totalAmount: 90 } as any);
   const deps = {
-    requirePositiveInteger, requireText, randomUUID, protectedCompanyProfile,
+    requirePositiveInteger, requireText, randomUUID, protectedCompanyProfile, invoiceAmounts,
     db: { prepare: () => ({ get: () => ({ id: 1, supabase_company_id: external }) }) },
     freshSession: async () => ({ vault }),
     mutate: async (_sender: number, op: string, _event: string, apply: (copy: typeof vault, op: string) => void) => {

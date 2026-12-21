@@ -27,6 +27,7 @@ import {
   applyAvailableCreditToNewInvoice,
   cancelCreditNoteTransaction,
   getInvoiceFinancials,
+  getInvoiceFinancialsBatch,
   syncCompanyCreditBalance,
   syncInvoiceFinancialStatus,
 } from '../creditNotes.ts';
@@ -127,7 +128,7 @@ function recordIssuerPaymentTransaction(connection: SqliteDatabase, data: Compan
   const notes = optionalText(data.notes, 'Observațiile plății');
 
   return connection.transaction(() => {
-    const reader = connection.prepare("SELECT 1 FROM sqlite_master WHERE name='normal_billing_visibility'").get() ? normalBillingReadDatabase(connection) : connection;
+    const reader = connection.prepare("SELECT 1 FROM sqlite_master WHERE name='normal_billing_visibility'").get() ? normalBillingReadDatabase(connection, companyId) : connection;
     const hasCreditLedger = Boolean(connection.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'company_credit_entries'").get());
     const company = connection.prepare('SELECT client_id, issuer_id FROM companies WHERE id = ? AND is_active = 1').get(companyId) as { client_id: number; issuer_id: number | null } | undefined;
     if (!company) throw new Error('Compania nu există sau este inactivă.');
@@ -157,10 +158,10 @@ function recordIssuerPaymentTransaction(connection: SqliteDatabase, data: Compan
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const updateInvoice = connection.prepare('UPDATE invoices SET paid_amount = ?, status = ? WHERE id = ?');
-    const allocateToInvoice = (invoice: InvoiceRow, allocationNotes: string | null) => {
+    const allocateToInvoice = (invoice: InvoiceRow, allocationNotes: string | null, outstanding?: number) => {
       const total = requireFiniteNonNegative(invoice.total_amount, 'Totalul facturii');
       const paid = requireFiniteNonNegative(invoice.paid_amount, 'Suma achitată a facturii');
-      const due = hasCreditLedger ? getInvoiceFinancials(connection, invoice.id).outstanding : Math.max(0, total - paid);
+      const due = outstanding ?? (hasCreditLedger ? getInvoiceFinancials(connection, invoice.id).outstanding : Math.max(0, total - paid));
       const allocated = Math.min(remaining, due);
       if (allocated <= 0) return;
       const newPaid = paid + allocated;
@@ -185,14 +186,21 @@ function recordIssuerPaymentTransaction(connection: SqliteDatabase, data: Compan
         SELECT i.id, i.total_amount, i.paid_amount FROM invoices i
         JOIN stores s ON s.id = i.store_id JOIN invoice_identities ii ON ii.invoice_id = i.id
         WHERE s.company_id = ? AND ii.issuer_id = ? AND i.status != 'cancelled'
+          AND i.total_amount > i.paid_amount
           AND (? IS NULL OR i.id != ?)
         ORDER BY i.invoice_date ASC, i.id ASC
       `).all(companyId, issuerId, invoiceId || null, invoiceId || null) as InvoiceRow[];
-      for (const invoice of unpaid) {
-        if (remaining <= 0.000001) break;
-        if (hasCreditLedger && getInvoiceFinancials(connection, invoice.id).outstanding <= EPSILON) continue;
-        if (!hasCreditLedger && invoice.total_amount - invoice.paid_amount <= 0.01) continue;
-        allocateToInvoice(invoice, notes ? `${notes} (Distribuire automată surplus)` : 'Distribuire automată surplus pe factură restantă');
+      // Only compute credit for visible candidates, stopping once the payment is exhausted.
+      for (let offset = 0; offset < unpaid.length && remaining > 0.000001; offset += 100) {
+        const batch = unpaid.slice(offset, offset + 100);
+        const amounts = hasCreditLedger ? getInvoiceFinancialsBatch(connection, batch.map(row => row.id)) : null;
+        for (const invoice of batch) {
+          if (remaining <= 0.000001) break;
+          const due = amounts?.get(invoice.id)?.outstanding;
+          if (amounts && due === undefined) throw new Error('Factura nu există.');
+          if (due !== undefined ? due <= EPSILON : invoice.total_amount - invoice.paid_amount <= 0.01) continue;
+          allocateToInvoice(invoice, notes ? `${notes} (Distribuire automată surplus)` : 'Distribuire automată surplus pe factură restantă', due);
+        }
       }
     }
     if (remaining > 0.000001) {

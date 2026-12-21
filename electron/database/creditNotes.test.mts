@@ -329,3 +329,33 @@ test('credit drafts and publication batch reads across 500 invoices and preserve
   assert.equal(payload.invoices[500].outstanding, 1500);
   assert.deepEqual(prepareBillingDelivery(db, companyId), payload);
 });
+
+test('automatic payment skips paid history, rolls back mid-allocation and keeps invoice order across batches', async t => {
+  const { recordCompanyPaymentTransaction } = await import('./repositories/billingTransactions.ts');
+  const { connection: db, invoice, store1, otherStore, companyId, issuerId } = fixture();
+  t.after(() => db.close());
+  const payment = { companyId, issuerId, amount: 21, method: 'cash', paymentDate: today() };
+  const other = invoice(otherStore, 'INV-1');
+  db.transaction(() => {
+    for (let i = 2; i < 502; i++) invoice(store1, 'INV-' + i, 20, 20);
+  })();
+  const first = invoice(store1, 'INV-502');
+  const second = invoice(store1, 'INV-503');
+  db.exec(`CREATE TEMP TRIGGER fail_payment BEFORE INSERT ON payments WHEN NEW.invoice_id=${second.invoiceId}
+    BEGIN SELECT RAISE(ABORT,'payment interrupted'); END`);
+  assert.throws(() => recordCompanyPaymentTransaction(db, payment), /payment interrupted/);
+  assert.equal(getInvoiceFinancials(db, first.invoiceId).outstanding, 20);
+  assert.equal(db.prepare('SELECT 1 FROM payments').get(), undefined);
+  db.exec('DROP TRIGGER fail_payment');
+  const prepare = t.mock.method(db, 'prepare');
+  const result = recordCompanyPaymentTransaction(db, payment);
+  assert.ok(prepare.mock.callCount() < 40);
+  assert.deepEqual(result.allocations, [{invoiceId: first.invoiceId, amount: 20}, {invoiceId: second.invoiceId, amount: 1}]);
+  const more = db.transaction(() => Array.from({length: 101}, (_, i) => invoice(store1, 'INV-' + (504 + i))))();
+  const next = recordCompanyPaymentTransaction(db, { ...payment, invoiceId: more[100].invoiceId, amount: 2040 });
+  assert.equal(next.allocations[0].invoiceId, more[100].invoiceId);
+  assert.equal(next.allocations[1].invoiceId, second.invoiceId);
+  assert.deepEqual(next.allocations.at(-2), {invoiceId: more[99].invoiceId, amount: 20});
+  assert.deepEqual(next.allocations.at(-1), {invoiceId: null, amount: 1});
+  assert.equal(getInvoiceFinancials(db, other.invoiceId).outstanding, 20);
+});

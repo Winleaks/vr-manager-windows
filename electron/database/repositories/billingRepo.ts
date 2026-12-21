@@ -573,7 +573,7 @@ export function getInvoiceById(invoiceIdInput: number) {
 }
 
 export function getPaymentReport(from: string, to: string) { return paymentReport(normalRead(), from, to); }
-export function getStatement(companyId: number, issuerId: number, from: string, to: string) { return statementReport(normalRead(), companyId, issuerId, from, to); }
+export function getStatement(companyId: number, issuerId: number, from: string, to: string) { return statementReport(normalRead(companyId), companyId, issuerId, from, to); }
 
 const invoiceSearchConnections = new WeakSet<object>();
 
