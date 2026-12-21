@@ -9,6 +9,20 @@ CREATE INDEX IF NOT EXISTS idx_cash_receipt_driver_date ON driver_cash_receipts(
 CREATE INDEX IF NOT EXISTS idx_cash_operation_root ON driver_cash_operations(root_id, state);
 `;
 
+// Optional lookup indexes. Install after the payment, publication and Drive
+// migrations, including when opening an existing database at the latest version.
+export const billingReadIndexes = `
+CREATE INDEX IF NOT EXISTS idx_payment_company_date ON payments(company_id, payment_date);
+CREATE INDEX IF NOT EXISTS idx_payment_edits ON billing_audit_events(event_type) WHERE event_type='payment_updated';
+CREATE INDEX IF NOT EXISTS idx_drive_cleanup_due ON invoice_drive_identity(cleanup_retry_at)
+  WHERE cleanup!='[]' AND verified_checksum IS NOT NULL AND cleanup_attempts<8;
+CREATE INDEX IF NOT EXISTS idx_drive_cleanup_error ON invoice_drive_identity(invoice_id) WHERE cleanup_error IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_drive_identity_file ON invoice_drive_identity(file_id) WHERE file_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_invoice_drive_file ON invoices(drive_file_id) WHERE drive_file_id IS NOT NULL;
+`;
+
+export const postMigrationIndexes = driverCashIndexes + billingReadIndexes;
+
 export const initialSchema = `
 CREATE TABLE IF NOT EXISTS pastry_daily_cache(day TEXT PRIMARY KEY, payload TEXT NOT NULL, updated TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pastry_managed_products(external_id TEXT PRIMARY KEY);
@@ -384,6 +398,10 @@ CREATE TRIGGER pastry_credit_return AFTER INSERT ON finished_product_movements
  SELECT lower(hex(randomblob(16))),NEW.id,COALESCE((SELECT w.sku FROM finished_products p JOIN pastry_weighted_skus w ON w.sku=p.external_product_id WHERE p.id=f.id),f.product),CASE WHEN NEW.movement_type LIKE '%reversal' THEN 'return_reversal' ELSE 'stock_return' END,NEW.quantity
  FROM pastry_local_stock_map f WHERE f.id=NEW.finished_product_id;
  END;
+CREATE INDEX IF NOT EXISTS idx_finished_movement_reference ON finished_product_movements(reference_id, reference_type) WHERE reference_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_pastry_sale_item ON pastry_cash_events(item, seq DESC) WHERE kind='cash_sale';
+CREATE INDEX IF NOT EXISTS idx_pastry_return_ref ON pastry_cash_events(ref) WHERE ref IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_pastry_latest ON pastry_daily_cache(updated DESC);
 CREATE INDEX IF NOT EXISTS pastry_cash_pending ON pastry_cash_events(sent,seq);
 DROP TRIGGER IF EXISTS pastry_cash_sale;
 DROP TRIGGER IF EXISTS pastry_cash_sale_canonical;

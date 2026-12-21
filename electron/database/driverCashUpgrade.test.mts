@@ -8,9 +8,10 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import ts from 'typescript';
 import Database from 'better-sqlite3';
-import {driverCashIndexes,initialSchema} from './schema.ts';
+import {postMigrationIndexes,initialSchema} from './schema.ts';
 import {ensureBillingIssuerSchema,scheduleVatraDefault,applyPendingVatraDefault} from './billingIssuers.ts';
 import {ensureCreditNoteSchema} from './creditNotes.ts';
+import {installInvoiceDriveIdentity} from './invoiceDriveIdentity.ts';
 import {installBillingPublication} from './billingPublication.ts';
 import {installDriverCash,upgradeDriverCashRouting,applyDriverCash} from './driverCash.ts';
 import {verifyDatabaseFile} from './databaseValidation.ts';
@@ -19,7 +20,7 @@ import * as fs from 'node:fs';
 function fixture(rejectBackup=false) {
  const directory=mkdtempSync(path.join(tmpdir(),'driver-cash-upgrade-')),db=new Database(path.join(directory,'business.db'));
  db.pragma('journal_mode=WAL');db.pragma('foreign_keys=ON');db.exec(initialSchema);
- ensureBillingIssuerSchema(db);ensureCreditNoteSchema(db);installBillingPublication(db);installDriverCash(db);
+ ensureBillingIssuerSchema(db);ensureCreditNoteSchema(db);installBillingPublication(db);installInvoiceDriveIdentity(db);installDriverCash(db);
  const company=randomUUID(),store=randomUUID(),root=randomUUID(),issuer=(db.prepare('SELECT id FROM billing_issuers LIMIT 1').get() as any).id;
  db.exec("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY);INSERT INTO schema_migrations VALUES(26);INSERT INTO categories(name,type) VALUES('Keep','raw');INSERT INTO clients(id,name) VALUES(1,'Client');");
  db.prepare('INSERT INTO companies(id,client_id,name,supabase_company_id,issuer_id) VALUES(1,1,?,?,?)').run('Company',company,issuer);
@@ -30,7 +31,7 @@ function fixture(rejectBackup=false) {
  const source=ts.createSourceFile('db.ts',readFileSync(new URL('./db.ts',import.meta.url),'utf8'),ts.ScriptTarget.Latest,true);
  const names=new Set(['initDb','createPreMigrationSnapshotIfNeeded','runMigrations']);
  const code=source.statements.filter(node=>ts.isFunctionDeclaration(node)&&names.has(node.name?.text||'')).map(node=>node.getText(source).replace('export ','')).join('\n');
- const bindings={scheduleVatraDefault,applyPendingVatraDefault,getDeviceRole:()=> 'writer',installInvoiceHandoffs,db,fs,path,driverCashIndexes,initialSchema,seedData:'',databaseExistedAtStartup:true,dbFolder:directory,upgradeDriverCashRouting,installDriverCashQueue,
+ const bindings={scheduleVatraDefault,applyPendingVatraDefault,getDeviceRole:()=> 'writer',installInvoiceHandoffs,db,fs,path,postMigrationIndexes,initialSchema,seedData:'',databaseExistedAtStartup:true,dbFolder:directory,upgradeDriverCashRouting,installDriverCashQueue,
   verifyDatabaseFile:(file:string)=>{if(rejectBackup)throw Error('snapshot verification failed');return verifyDatabaseFile(file);},console:{log:()=>{},error:()=>{}}};
  const compiled=ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
  const init=new Function(...Object.keys(bindings),compiled+';return initDb;')(...Object.values(bindings));
@@ -41,7 +42,9 @@ test('real v26 file upgrades with verified WAL-inclusive pre-migration backup, r
  const f=fixture();try {
   f.db.exec('DROP INDEX idx_cash_created_julian');
   f.init();f.init();
-  for (const index of ['idx_cash_created_julian','idx_cash_root','idx_cash_receipt_driver_date','idx_cash_operation_root']) {
+  for (const index of ['idx_cash_created_julian','idx_cash_root','idx_cash_receipt_driver_date','idx_cash_operation_root',
+    'idx_drive_identity_file','idx_invoice_drive_file','idx_drive_cleanup_due','idx_drive_cleanup_error','idx_payment_company_date','idx_payment_edits',
+    'idx_finished_movement_reference','idx_pastry_sale_item','idx_pastry_return_ref','idx_pastry_latest']) {
    assert.ok(f.db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?").get(index), index);
   }
   assert.equal(f.db.pragma('integrity_check',{simple:true}),'ok');

@@ -6,7 +6,8 @@ import Database from 'better-sqlite3';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
-import { initialSchema } from './schema.ts';
+import { installInvoiceDriveIdentity } from './invoiceDriveIdentity.ts';
+import { billingReadIndexes, initialSchema } from './schema.ts';
 import * as revisions from './readRevision.ts';
 import * as visibility from './normalBillingVisibility.ts';
 import * as issuers from './billingIssuers.ts';
@@ -26,7 +27,7 @@ function fixture(verbose?: (sql:string)=>void) {
   db.pragma('foreign_keys=ON');
   db.exec(initialSchema);
   issuers.ensureBillingIssuerSchema(db); credits.ensureCreditNoteSchema(db); entities.installEntitySyncState(db);
-  installBillingPublication(db); installDocumentSyncQueue(db); visibility.installNormalBillingVisibility(db);
+  installBillingPublication(db); installInvoiceDriveIdentity(db); db.exec(billingReadIndexes); installDocumentSyncQueue(db); visibility.installNormalBillingVisibility(db);
   db.exec(`INSERT INTO clients(id,name) VALUES(1,'Normal owner'),(2,'Hidden owner');
     INSERT INTO companies(id,client_id,name,supabase_company_id) VALUES(1,1,'Normal Company','normal'),(2,2,'Hidden Company','hidden');
     INSERT INTO stores(id,company_id,name) VALUES(1,1,'Normal Store'),(2,2,'Hidden Store');
@@ -683,4 +684,40 @@ test('mixed batches reject a hidden store or line before any write, even with re
   assert.equal(page.page,1);
   assert.equal(page.total,0);
   assert.equal(page.rows.length,0);
+});
+
+test('payment report preserves visible advances, revisions and handoffs across visibility changes', () => {
+  const { db, repo } = fixture();
+  try {
+    const read = () => repo.getPaymentReport('2026-09-20', '2026-09-20');
+    assert.throws(read, /Vizibilitatea/);
+    db.exec(`
+      INSERT INTO invoices(id,store_id,invoice_number,invoice_date) VALUES
+        (3,2,'READY','2026-09-01'),(4,1,'PREPARED','2026-09-02');
+      INSERT INTO invoice_handoffs(operation_id,invoice_id,payload_hash,state)
+        VALUES('received',3,'test','ready'),('pending',4,'test','prepared');
+      INSERT INTO payments(id,company_id,invoice_id,issuer_id,amount,payment_date,method)
+        VALUES(3,2,3,1,50,'2026-09-20','cash'),(4,1,4,1,20,'2026-09-20','cash'),
+          (5,1,NULL,1,99,'2026-09-20','cash'),(6,1,1,1,10,'2026-09-21','cash');
+      INSERT INTO billing_audit_events(event_type,details)
+        VALUES('payment_updated','{"paymentId":3}'),('payment_updated','{"paymentId":"3"}');
+    `);
+    const compare = (ids: number[]) => {
+      const before = db.prepare('SELECT total_changes()').pluck().get();
+      const rows = read();
+      assert.deepEqual(rows, reports.paymentReport(visibility.normalBillingReadDatabase(db), '2026-09-20','2026-09-20'));
+      assert.deepEqual(rows.map((row: any) => row.id).sort(), ids);
+      assert.equal(db.prepare('SELECT total_changes()').pluck().get(), before);
+    };
+    visibility.replaceNormalBillingVisibility(db,[2]);
+    compare([1,3,5]);
+    assert.equal(read().find((row: any) => row.id === 3).edit_revision,
+      db.prepare("SELECT MAX(id) FROM billing_audit_events WHERE event_type='payment_updated'").pluck().get());
+    db.exec("UPDATE invoice_handoffs SET state='ready' WHERE invoice_id=4");
+    compare([1,3,4,5]);
+    visibility.replaceNormalBillingVisibility(db,[]);
+    compare([1,2,3,4,5]);
+    visibility.invalidateNormalBillingVisibility(db);
+    assert.throws(read, /Vizibilitatea/);
+  } finally { db.close(); }
 });

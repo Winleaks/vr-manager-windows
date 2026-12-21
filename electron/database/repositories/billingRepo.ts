@@ -595,7 +595,7 @@ export function getInvoiceById(invoiceIdInput: number) {
   return { ...hydrateInvoice(invoice), accountOutstanding: invoice.issuer_id ? outstandingReport(db, invoice.company_id, invoice.issuer_id, invoice.store_id) : undefined };
 }
 
-export function getPaymentReport(from: string, to: string) { return paymentReport(normalRead(), from, to); }
+export function getPaymentReport(from: string, to: string) { return paymentReport(normalBillingReadDatabase(db, undefined, 'paymentReport'), from, to); }
 export function getStatement(companyId: number, issuerId: number, from: string, to: string) { return statementReport(normalRead(companyId), companyId, issuerId, from, to); }
 
 const invoiceSearchConnections = new WeakSet<object>();

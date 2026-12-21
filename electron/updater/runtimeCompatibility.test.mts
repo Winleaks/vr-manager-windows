@@ -11,8 +11,8 @@ const { hash } = store;
 for (const file of ['component-runtime/store.cjs', 'electron/database/db.ts']) {
   test('only reviewed lint and optional index changes retain the 0.1.166 runtime ID for ' + file, () => {
     const source = readFileSync(new URL('../../' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-    const beforeIndexes = source.replace('import { driverCashIndexes, initialSchema, seedData }', 'import { initialSchema, seedData }')
-      .replace('  db.exec(driverCashIndexes)\n', '');
+    const beforeIndexes = source.replace('import { postMigrationIndexes, initialSchema, seedData }', 'import { initialSchema, seedData }')
+      .replace('  db.exec(postMigrationIndexes)\n', '');
     const end = beforeIndexes.indexOf('version: 6,');
     const original = file.endsWith('.ts')
       ? beforeIndexes.slice(0, end).replaceAll('catch {', 'catch (e) {') + beforeIndexes.slice(end)

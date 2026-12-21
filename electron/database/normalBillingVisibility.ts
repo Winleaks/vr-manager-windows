@@ -39,7 +39,7 @@ export function assertNormalBillingVisibilityReady(db: Database.Database) {
 // and protected assignment management keep the authoritative raw connection.
 // Restrict the two root sets before SQLite materializes them for the nested
 // invoice, payment and credit queries. All access predicates remain mandatory.
-function billingScope(companyId?: number) {
+function billingScope(companyId?: number, lookupInvoices = false) {
   // Only a positive integer literal may enter this SQL prefix. The calling
   // queries keep their own positional bindings.
   if (companyId !== undefined && (!Number.isSafeInteger(companyId) || companyId <= 0)) {
@@ -47,25 +47,30 @@ function billingScope(companyId?: number) {
   }
   const storeFilter = companyId === undefined ? '' : `s.company_id=${companyId} AND `;
   const companyFilter = companyId === undefined ? '' : `c.id=${companyId} AND `;
-  return `visible_invoice_ids AS (
+  // A payment report needs only the linked invoices. Check their IDs against
+  // the same visibility rules without building a list of every invoice.
+  const visibleId = (id: string) => lookupInvoices
+    ? `EXISTS(SELECT 1 FROM visible_invoice_ids v_id WHERE v_id.id=${id})`
+    : `${id} IN (SELECT id FROM visible_invoice_ids)`;
+  return `visible_invoice_ids AS ${lookupInvoices ? 'NOT MATERIALIZED' : ''} (
   SELECT i.id FROM main.invoices i JOIN main.stores s ON s.id=i.store_id
   WHERE ${storeFilter}NOT EXISTS(SELECT 1 FROM main.invoice_handoffs h WHERE h.invoice_id=i.id AND h.state='prepared')
   AND (NOT EXISTS(SELECT 1 FROM main.normal_billing_visibility v WHERE v.company_id=s.company_id AND v.hidden=1)
     OR EXISTS(SELECT 1 FROM main.invoice_handoffs h WHERE h.invoice_id=i.id AND h.state='ready'))),
   companies AS (SELECT c.* FROM main.companies c WHERE ${companyFilter}(NOT EXISTS
     (SELECT 1 FROM main.normal_billing_visibility v WHERE v.company_id=c.id AND v.hidden=1)
-    OR EXISTS(SELECT 1 FROM main.invoices i JOIN main.stores s ON s.id=i.store_id WHERE s.company_id=c.id AND i.id IN (SELECT id FROM visible_invoice_ids)))),
+    OR EXISTS(SELECT 1 FROM main.invoices i JOIN main.stores s ON s.id=i.store_id WHERE s.company_id=c.id AND ${visibleId('i.id')}))),
   clients AS (SELECT cl.* FROM main.clients cl WHERE NOT EXISTS(SELECT 1 FROM main.companies c WHERE c.client_id=cl.id)
     OR EXISTS(SELECT 1 FROM companies c WHERE c.client_id=cl.id)),
   stores AS (SELECT s.* FROM main.stores s WHERE s.company_id IN (SELECT id FROM companies)
     AND (NOT EXISTS(SELECT 1 FROM main.normal_billing_visibility v WHERE v.company_id=s.company_id AND v.hidden=1)
-      OR EXISTS(SELECT 1 FROM main.invoices i WHERE i.store_id=s.id AND i.id IN (SELECT id FROM visible_invoice_ids)))),
-  invoices AS (SELECT * FROM main.invoices WHERE id IN (SELECT id FROM visible_invoice_ids)),
+      OR EXISTS(SELECT 1 FROM main.invoices i WHERE i.store_id=s.id AND ${visibleId('i.id')}))),
+  invoices AS (SELECT * FROM main.invoices WHERE ${visibleId('main.invoices.id')}),
   invoice_items AS (SELECT * FROM main.invoice_items WHERE invoice_id IN (SELECT id FROM invoices)),
   invoice_identities AS (SELECT * FROM main.invoice_identities WHERE invoice_id IN (SELECT id FROM invoices)),
   invoice_drive_identity AS (SELECT * FROM main.invoice_drive_identity WHERE invoice_id IN (SELECT id FROM invoices)),
   invoice_replacements AS (SELECT * FROM main.invoice_replacements WHERE cancelled_invoice_id IN (SELECT id FROM invoices) AND replacement_invoice_id IN (SELECT id FROM invoices)),
-  payments AS (SELECT * FROM main.payments WHERE company_id IN (SELECT id FROM companies) AND (invoice_id IS NULL OR invoice_id IN (SELECT id FROM invoices))),
+  payments AS (SELECT * FROM main.payments WHERE company_id IN (SELECT id FROM companies) AND (invoice_id IS NULL OR ${lookupInvoices ? visibleId('main.payments.invoice_id') : 'invoice_id IN (SELECT id FROM invoices)'})),
   credit_notes AS (SELECT n.* FROM main.credit_notes n WHERE n.company_id IN (SELECT id FROM companies) AND NOT EXISTS(SELECT 1 FROM main.credit_note_invoice_links l WHERE l.credit_note_id=n.id AND l.invoice_id NOT IN (SELECT id FROM invoices))),
   credit_note_items AS (SELECT * FROM main.credit_note_items WHERE credit_note_id IN (SELECT id FROM credit_notes)),
   credit_note_invoice_links AS (SELECT * FROM main.credit_note_invoice_links WHERE credit_note_id IN (SELECT id FROM credit_notes) AND invoice_id IN (SELECT id FROM invoices)),
@@ -77,8 +82,8 @@ function billingScope(companyId?: number) {
     (kind='credit_note' AND document_id IN (SELECT id FROM credit_notes)))`;
 }
 
-export function normalBillingReadDatabase(db: Database.Database, companyId?: number): Database.Database {
-  const scope = billingScope(companyId);
+export function normalBillingReadDatabase(db: Database.Database, companyId?: number, mode?: 'paymentReport'): Database.Database {
+  const scope = billingScope(companyId, mode === 'paymentReport');
   return { prepare(sql: string) {
     assertNormalBillingVisibilityReady(db);
     if (!/^\s*SELECT\b/i.test(sql)) throw Error('Proiecția facturării acceptă numai citiri SELECT.');

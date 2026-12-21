@@ -77,3 +77,30 @@ test('protected stock replay batches history and rolls back new movements on con
   assert.equal(stock(), 504);
   assert.equal(db.prepare('SELECT count(*) FROM pastry_cash_events WHERE sent=0').pluck().get(), 1);
 });
+
+test('cash return selects the last unmatched sale and rolls back together with the item', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(initialSchema);
+    db.exec(`
+      INSERT INTO finished_products(id,name,external_product_id,current_stock) VALUES(1,'Pateu','pastry',20);
+      INSERT INTO pastry_managed_products VALUES('pastry');
+      INSERT INTO cash_days(id,date) VALUES(1,'2026-09-20');
+      INSERT INTO cash_transactions(id,cash_day_id,type,category,amount) VALUES(1,1,'IN','direct_sale',10);
+      INSERT INTO cash_transaction_items(id,transaction_id,finished_product_id,quantity,unit_price) VALUES(1,1,1,2,5);
+    `);
+    const request = db.prepare("SELECT request FROM pastry_cash_events WHERE kind='cash_sale'").pluck().get();
+    db.exec(`
+      INSERT INTO pastry_cash_events(request,item,product,kind,qty,ref)
+        VALUES('newer',1,'pastry','cash_sale',3,NULL),('returned',1,'pastry','cash_return',3,'newer'),
+          ('different',2,'pastry','cash_sale',4,NULL);
+    `);
+    const remove = () => db.exec('DELETE FROM cash_transaction_items WHERE id=1');
+    const returns = () => db.prepare("SELECT ref,qty FROM pastry_cash_events WHERE kind='cash_return' ORDER BY seq").all();
+    assert.throws(db.transaction(() => { remove(); throw Error('rollback'); }), /rollback/);
+    assert.deepEqual(returns(), [{ref:'newer',qty:3}]);
+    remove();
+    remove();
+    assert.deepEqual(returns(), [{ref:'newer',qty:3},{ref:request,qty:2}]);
+  } finally { db.close(); }
+});
