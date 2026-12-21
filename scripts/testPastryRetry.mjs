@@ -52,5 +52,15 @@ try{
   assert.equal(await page.evaluate(()=>sessionStorage.length),0);
   console.log('PASS double submit, lost ACK, intervening operation, reload and retry:',edit?'production':'stock');
  }
+ await page.goto(server.resolvedUrls.local[0]+'__pastry?recovery');
+ await page.getByText(/Salvată local/).waitFor();
+ await page.getByText(/Sincronizare confirmată/).waitFor();
+ await page.getByText(/Sincronizarea a fost oprită/).waitFor();
+ const buttons=page.getByRole('button',{name:'Am verificat'});
+ assert.equal(await buttons.count(),2);
+ await buttons.first().click();
+ await buttons.last().click();
+ assert.deepEqual(await page.evaluate(()=>window.pastryTest.calls),['1','2']);
+ console.log('PASS recovery notifications: pending operations cannot be dismissed');
  assert.deepEqual(errors,[]);
 }finally{await browser?.close();await server.close();}

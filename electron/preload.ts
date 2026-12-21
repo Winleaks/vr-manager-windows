@@ -41,6 +41,7 @@ export const desktopApi = {
   productions: {
     getDashboardSummary: () => ipcRenderer.invoke('get-dashboard-summary'),
     pastryReport: (day:string):Promise<OfficeSnapshot> => ipcRenderer.invoke('get-pastry-report',day),
+    acknowledgePastry: (request:string):Promise<void> => ipcRenderer.invoke('acknowledge-pastry-result',request),
     pastryEdit: (entry:EditRequest):Promise<void> => ipcRenderer.invoke('edit-pastry-declaration',entry),
     pastryPost: (entry:StockEntry):Promise<void> => ipcRenderer.invoke('post-pastry-stock',entry),
     getAll: (day?: string) => ipcRenderer.invoke('get-productions', day),

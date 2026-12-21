@@ -1,3 +1,4 @@
+import {records,stage,transition} from './pastryRecovery.ts';
 import {db} from '../database/db';
 import {getDeviceRole} from '../device/deviceRole';
 import {createVrBakerClient} from './vrBakerIntegration';
@@ -18,13 +19,46 @@ export function submitPastryChange(action:'pastry.post'|'pastry.edit',entry:Stoc
   if(existing.connection!==connection||existing.body!==body)throw Error('Operație incompatibilă.');
   return existing.done;
  }
- const done=createVrBakerClient().request(action,{...entry},key).then(()=>{}).finally(()=>{
+ const record=stage(connection,{action,entry});
+ if(record.status==='confirmed')return Promise.resolve();
+ if(record.status==='review')throw Error('Verifică operațiunea în Producție înainte de a o relua.');
+ if(record.retryAt>Date.now())throw Error('Operațiunea a fost salvată local și va fi reîncercată automat.');
+ const current=()=>connection===db&&connection.open&&getDeviceRole()==='writer';
+ const done=Promise.resolve().then(async()=>{
+  if(!current())throw Error('Calculatorul sau baza s-a schimbat.');
+  const reply=await createVrBakerClient().request<{ok:boolean}>(action,{...record.entry},key);
+  if(!current())throw Error('Calculatorul sau baza s-a schimbat.');
+  if(reply?.ok!==true)throw Error('Confirmare de stoc incompletă.');
+  transition(connection,record,'confirmed');
+ }).catch(error=>{
+  if(current()){
+   if(error?.retryable===false){
+    transition(connection,record,'review');
+    throw error;
+   }
+   transition(connection,record,'pending',Date.now()+Math.max(10000,error?.retryAfterMs||0));
+  }
+  throw Error('Operațiunea este păstrată local. Se reîncearcă automat cu același identificator.');
+ }).finally(()=>{
   // Even a lost acknowledgement may have committed on the server.
   manualRevision++;
   submitting.delete(key);
  });
  submitting.set(key,{connection,body,done});
  return done;
+}
+
+export async function resumePastryChanges(){
+ const connection=db;
+ if(!connection.open||getDeviceRole()!=='writer')return;
+ // Always re-read after a network wait. A user may have completed and
+ // acknowledged the next operation in the meantime.
+ while(connection===db&&connection.open&&getDeviceRole()==='writer'){
+  const record=records(connection).find(item=>item.status==='pending');
+  if(!record||submitting.has(record.entry.request)||record.retryAt>Date.now())return;
+  try{await submitPastryChange(record.action,record.entry);}
+  catch{break;} // Avoid a burst of requests during an outage.
+ }
 }
 
 async function loadPastryReport(day:string,connection:typeof db,writer:boolean):Promise<OfficeSnapshot>{
@@ -137,7 +171,8 @@ export function flushPastrySales():Promise<void>{
    while(connection===db&&connection.open&&getDeviceRole()==='writer'){
     const row=connection.prepare('SELECT request,kind,product,qty,ref FROM pastry_cash_events WHERE sent=0 ORDER BY seq LIMIT 1').get() as {request:string;kind:string;product:string;qty:number;ref:string|null}|undefined;
     if(!row)return;
-    await createVrBakerClient().request('pastry.post',row,row.request);
+    const reply=await createVrBakerClient().request<{ok:boolean}>('pastry.post',row,row.request);
+    if(reply?.ok!==true)throw Error('Confirmare de stoc incompletă.');
     if(connection!==db||!connection.open||getDeviceRole()!=='writer')return;
     connection.prepare('UPDATE pastry_cash_events SET sent=1 WHERE request=?').run(row.request);
    }

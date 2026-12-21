@@ -21,4 +21,5 @@ export async function registerPastryProduction(product:string, productionDay:str
     }
   }
   sessionStorage.removeItem(key);
+  await api.productions.acknowledgePastry(entry.request).catch(()=>{});
 }

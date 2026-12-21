@@ -46,12 +46,12 @@ export function PastryEdit({initial,product,manual,close,refresh}:{initial:Pastr
     setBusy(true);setError('');
     try{
       await api.productions.pastryEdit(entry);
-      clearAttempt();await refresh();close();
+      clearAttempt();await api.productions.acknowledgePastry(entry.request).catch(()=>{});await refresh();close();
     }catch(e){
       setError(e instanceof Error?e.message:'Operația nu a fost confirmată.');
       try{const result=await api.productions.pastryReport(initial.day);
         if(result.online){
-          if(result.report.edits?.some(edit=>edit.id===entry.request)){clearAttempt();await refresh();close();return}
+          if(result.report.edits?.some(edit=>edit.id===entry.request)){clearAttempt();await api.productions.acknowledgePastry(entry.request).catch(()=>{});await refresh();close();return}
           if(e instanceof Error && e.message.includes('reconfirmă')) clearAttempt();
           setSource(result.report);setReload(n=>n+1);
         }

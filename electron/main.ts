@@ -1,7 +1,7 @@
 import { startSampling } from './performance';
 import { repairDecemberDriverCash } from './database/driverCashDateRepair'
 import { createVerifiedSnapshot, dbFolder } from './database/db'
-import {flushPastrySales,readPastryReport} from './integrations/pastryReport';
+import {flushPastrySales,readPastryReport,resumePastryChanges} from './integrations/pastryReport';
 import {startDriverCashSync,stopDriverCashSync} from './integrations/driverCashNotifications';
 import {startBillingPublisher} from './integrations/billingPublisher';
 import { startDocumentSync } from './integrations/documentSync';
@@ -295,7 +295,11 @@ app.whenReady().then(async () => {
   registerRawMaterialHandlers()
   registerFinishedProductHandlers()
   registerRecipeHandlers()
-  const syncPastryStock=()=>{if(getDeviceRole()==='writer')void flushPastrySales().catch(()=>{/* persisted for retry */})};
+  const syncPastryStock=()=>{
+    if(getDeviceRole()!=='writer')return;
+    void flushPastrySales().catch(()=>{/* persisted for retry */});
+    void resumePastryChanges().catch(()=>{/* retained for the next check */});
+  };
   const refreshStock=()=>{if(getDeviceRole()==='writer')void readPastryReport('').catch(()=>{/* offline cache remains available */})};
   refreshStock();
   setInterval(refreshStock,60000).unref();

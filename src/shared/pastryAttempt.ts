@@ -20,3 +20,13 @@ export function pastryAttempt<T extends {request:string}>(
     if(storage.getItem(key)===value)storage.removeItem(key);
   }};
 }
+
+// A recovered operation may still have a retry handle in the original window.
+export function forgetPastryAttempt(request:string){
+  for(let index=sessionStorage.length-1;index>=0;index--){
+    const key=sessionStorage.key(index);
+    if(!key||!/^pastry\.(office|edit|production)\.pending\./.test(key))continue;
+    const entry=JSON.parse(sessionStorage.getItem(key)??'null');
+    if(entry?.request===request)sessionStorage.removeItem(key);
+  }
+}

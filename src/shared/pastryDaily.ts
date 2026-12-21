@@ -6,7 +6,8 @@ export interface OfficeEdit {id:string;day:string;product:string;before:number;a
 export interface EditRequest {request:string;action:OfficeEdit['action'];day:string;product:string;toDay:string;toProduct:string;qty:number;reason:string;version:string;targetVersion:string}
 export interface ShelfCount {id:string;product:string;counted:number;expected:number|null;actor:string;at:string}
 export interface PastryReport {officeLastDay?:string;saleAliases?:Record<string,string>;familyCatalog?:boolean;factors?:Record<string,number>;provisional?:string[];aliases?:Record<string,string>;physical?:Record<string,number>;edits?:OfficeEdit[];states?:Record<string,DeclarationState>;counts?:ShelfCount[];day:string;activeDay:string;products:PastryProduct[];lots:PastryLot[];journal:PastryEvent[];pending:PastryEvent[];totals:{product:string;opening:number;closing:number}[]}
-export interface OfficeSnapshot {report:PastryReport;updated:string;online:boolean;writer:boolean;syncIssue?:string}
+export interface PastryNotice {request:string;status:'pending'|'confirmed'|'review';day:string;product:string;qty:number;kind:string}
+export interface OfficeSnapshot {recoveries?:PastryNotice[];report:PastryReport;updated:string;online:boolean;writer:boolean;syncIssue?:string}
 export interface StockEntry {day:string;product:string;kind:string;qty:number;request:string;ref?:string;note?:string;expected?:number}
 export function productionUnit(unit?:string) {
   return ({piece:'buc.',pack:'pach.',g:'g'} as Record<string,string>)[unit??''] ?? unit ?? 'buc.';

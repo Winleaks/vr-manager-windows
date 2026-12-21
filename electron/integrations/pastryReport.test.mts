@@ -1,3 +1,4 @@
+import * as recovery from './pastryRecovery.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -18,7 +19,7 @@ test('repeated pastry reports preserve pending cash, aliases, stock and offline 
   insert.run('duplicate','p0');
   db.exec("INSERT INTO pastry_cash_events(request,item,product,kind,qty) VALUES('test',1,'p1','cash_sale',1)");
   let role='writer',requests=0;
-  const mocks:any={'../database/db':{db},'../device/deviceRole':{getDeviceRole:()=>role},
+  const mocks:any={'./pastryRecovery.ts':recovery,'../database/db':{db},'../device/deviceRole':{getDeviceRole:()=>role},
    './vrBakerIntegration':{createVrBakerClient:()=>({request:async(action:string)=>{
      requests++; if(action==='pastry.post')throw Error('offline');return structuredClone(report);
    }})}};
@@ -83,7 +84,7 @@ test('a delayed report cannot undo an invoice movement already acknowledged whil
   const api:any={};
   let fetches=0,posts=0;
   const client={request:async(action:string)=>{
-    if(action==='pastry.post'){posts++;return;}
+    if(action==='pastry.post'){posts++;return {ok:true};}
     const shelf=fetches++===0 ? 10 : 8;
     if(fetches===1){
       const {queueInvoiceDelta}=await import('../database/pastryInvoiceStock.ts');
@@ -93,7 +94,7 @@ test('a delayed report cannot undo an invoice movement already acknowledged whil
     return {day:'2026-10-12',activeDay:'2026-10-12',products:[
       {id:'bread',stockUnit:'buc',shelf},{id:'cake',stockUnit:'buc',shelf:5}]};
   }};
-  const mocks:any={'../database/db':{db},'../device/deviceRole':{getDeviceRole:()=>'writer'},
+  const mocks:any={'./pastryRecovery.ts':recovery,'../database/db':{db},'../device/deviceRole':{getDeviceRole:()=>'writer'},
     './vrBakerIntegration':{createVrBakerClient:()=>client}};
   const source=readFileSync(new URL('./pastryReport.ts',import.meta.url),'utf8');
   runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
@@ -112,7 +113,7 @@ test('a delayed report cannot undo an invoice movement already acknowledged whil
   const cached=db.prepare('SELECT payload FROM pastry_daily_cache').pluck().get();
   let overlaps=0;
   mocks['./vrBakerIntegration'].createVrBakerClient=()=>({request:async(action:string)=>{
-    if(action==='pastry.post'){posts++;return;}
+    if(action==='pastry.post'){posts++;return {ok:true};}
     overlaps++;
     if(overlaps>2)throw Error('unbounded retry');
     queueInvoiceDelta(db,'bread',1,'movement-'+overlaps);

@@ -1,3 +1,4 @@
+import * as recovery from './pastryRecovery.ts';
 import { pastryAttempt } from '../../src/shared/pastryAttempt.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +15,7 @@ import { addCashTransaction, deleteCashTransaction } from '../database/repositor
 const code=ts.transpileModule(readFileSync(new URL('./pastryReport.ts',import.meta.url),'utf8'),
  {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 function worker(db:Database.Database, request:(action:string,body:any,key?:string)=>Promise<unknown>){
- const mocks:any={'../database/db':{db},'../device/deviceRole':{getDeviceRole:()=>'writer'},
+ const mocks:any={'./pastryRecovery.ts':recovery,'../database/db':{db},'../device/deviceRole':{getDeviceRole:()=>'writer'},
    './vrBakerIntegration':{createVrBakerClient:()=>({request})}};
  const api:any={};
  runInNewContext(code,{exports:api,require:(key:string)=>mocks[key]});
@@ -109,7 +110,8 @@ test('manual changes invalidate overlapping reports and identical concurrent req
     if(name==='pastry.report'){
      reports++;
      if(reports===1){
-      const entry={request:'manual-1',qty:4,product:'bun'};
+      const entry={request:crypto.randomUUID(),day:'2026-10-12',qty:4,product:'bun',
+       ...(action==='pastry.post'?{kind:'sale'}:{action:'add',toDay:'2026-10-12',toProduct:'bun',reason:'test',version:'1',targetVersion:'1'})};
       const first=api.submitPastryChange(action,entry);
       const second=api.submitPastryChange(action,{...entry});
       assert.throws(()=>api.submitPastryChange(action,{...entry,qty:5}),/incompatibilă/);
@@ -190,5 +192,67 @@ test('movements committed during a slow upload are sent in order and rolled-back
   assert.equal(stock(db),961);
   assert.equal(db.prepare('SELECT count(*) FROM pastry_cash_events WHERE sent=1').pluck().get(),31);
   assert.equal(db.pragma('integrity_check',{simple:true}),'ok');
+ }finally{db.close();}
+});
+
+test('offline recovery preserves the original payload, respects backoff and keeps rejected operations for review',async()=>{
+ const db=new Database(':memory:');
+ try{
+  setup(db);
+  const entry={request:crypto.randomUUID(),day:'2026-10-12',kind:'sale',product:'bun',qty:2};
+  const requests:string[]=[];
+  const api=worker(db,async(_action,body,key)=>{
+   assert.equal(body.request,key);
+   requests.push(JSON.stringify(body));
+   if(requests.length===1)throw Object.assign(Error('offline'),{retryAfterMs:60000});
+   if(requests.length===2)return {};
+   if(requests.length===4)throw Object.assign(Error('conflict'),{retryable:false});
+   return {ok:true};
+  });
+  await assert.rejects(api.submitPastryChange('pastry.post',entry),/local/);
+  assert.throws(()=>recovery.acknowledge(db,entry.request),/finalizată/);
+  await api.resumePastryChanges();
+  assert.equal(requests.length,1);
+  assert.ok(recovery.records(db)[0].retryAt>Date.now()+30000);
+  const due=()=>recovery.transition(db,recovery.records(db)[0],'pending',0);
+  due();
+  await api.resumePastryChanges();
+  assert.equal(recovery.notices(db)[0].status,'pending');
+  due();
+  await Promise.all([api.resumePastryChanges(),api.resumePastryChanges()]);
+  assert.equal(recovery.notices(db)[0].status,'confirmed');
+  assert.equal(requests.length,3);
+  assert.equal(new Set(requests).size,1);
+  assert.throws(()=>api.submitPastryChange('pastry.post',{...entry,request:crypto.randomUUID()}),/similară/);
+  recovery.acknowledge(db,entry.request);
+  const second={...entry,request:crypto.randomUUID()};
+  await assert.rejects(api.submitPastryChange('pastry.post',second),/conflict/);
+  await api.resumePastryChanges();
+  assert.equal(requests.length,4);
+  assert.equal(recovery.notices(db)[0].status,'review');
+  recovery.acknowledge(db,second.request);
+  assert.equal(recovery.records(db).length,0);
+ }finally{db.close();}
+});
+
+test('a partial server response cannot acknowledge a sale and a Viewer cannot replay it',async()=>{
+ const db=new Database(':memory:');
+ try{
+  setup(db);
+  queueInvoiceDelta(db,'bun',1,'cash-1');
+  const entry={request:crypto.randomUUID(),day:'2026-10-12',kind:'sale',product:'bun',qty:2};
+  recovery.stage(db,{action:'pastry.post',entry});
+  let role='viewer',calls=0;
+  const mocks:any={'./pastryRecovery.ts':recovery,'../database/db':{db},'../device/deviceRole':{getDeviceRole:()=>role},
+   './vrBakerIntegration':{createVrBakerClient:()=>({request:async()=>{calls++;return {ok:false};}})}};
+  const api:any={};
+  runInNewContext(code,{exports:api,require:(key:string)=>mocks[key]});
+  await Promise.all([api.resumePastryChanges(),api.flushPastrySales()]);
+  assert.equal(calls,0);
+  role='writer';
+  await assert.rejects(api.flushPastrySales(),/incompletă/);
+  assert.equal(db.prepare('SELECT sent FROM pastry_cash_events').pluck().get(),0);
+  assert.equal(stock(db),999);
+  assert.equal(recovery.records(db)[0].status,'pending');
  }finally{db.close();}
 });
