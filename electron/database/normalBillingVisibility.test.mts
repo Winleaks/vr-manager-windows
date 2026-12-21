@@ -634,3 +634,53 @@ test('single document reads narrow the owner before expanding invoice history an
   assert.throws(() => repo.getInvoiceById(1), /Vizibilitatea/);
   assert.throws(() => repo.readCreditNote(1), /Vizibilitatea/);
 });
+
+test('large financial selections retain visibility, credits, duplicate IDs and current balances in one pass', t => {
+  const { db, repo } = fixture();
+  t.after(() => db.close());
+  visibility.replaceNormalBillingVisibility(db, [2]);
+  db.exec(`WITH RECURSIVE ids(n) AS (VALUES(3) UNION ALL SELECT n+1 FROM ids WHERE n<1003)
+    INSERT INTO invoices(id,store_id,invoice_number,invoice_date,total_amount,paid_amount,status)
+      SELECT n,1,'B-'||n,'2026-09-21',20,CASE WHEN n=1003 THEN 20 ELSE 0 END,
+      CASE WHEN n=1003 THEN 'paid' ELSE 'unpaid' END FROM ids;
+    INSERT INTO invoice_identities(invoice_id,issuer_id,series,sequence_number,reference,issuer_snapshot_json)
+      SELECT id,1,'TEST',id,invoice_number,'{}' FROM invoices WHERE id>2;
+    INSERT INTO invoice_handoffs(operation_id,invoice_id,payload_hash,state) VALUES('pending',501,'test','prepared');
+    INSERT INTO invoice_items(invoice_id,product_name,quantity,unit_price,total_price)
+      SELECT id,'Bread',1,20,20 FROM invoices WHERE id>=1000;`);
+  const ids = [...Array.from({length:1003}, (_,i) => i+1), 1, 1003, 99999];
+  const reader = visibility.normalBillingReadDatabase(db);
+  const prepare = t.mock.method(db, 'prepare');
+  const amounts = credits.getInvoiceFinancialsBatch(reader, ids);
+  assert.equal(prepare.mock.callCount(), 6);
+  assert.equal(amounts.size, 1001);
+  assert.ok(!amounts.has(501) && !amounts.has(2));
+  for (const id of [1,500,502,1003]) assert.deepEqual(amounts.get(id), credits.getInvoiceFinancials(db,id));
+  const stats = () => repo.getBillingStats(1,'2026-09-01','2026-09-30');
+  assert.equal(stats().totalUnpaid, 70 + 999*20);
+  assert.equal(stats().totalInvoiced, 100 + 1000*20);
+  const draft = repo.readCreditNoteDraft();
+  assert.equal(draft.length,1001);
+  assert.equal(draft.at(-1).items[0].remainingValue,20);
+  db.exec('UPDATE invoices SET paid_amount=3.25 WHERE id=1002');
+  assert.equal(stats().totalUnpaid,70 + 999*20 - 3.25);
+  visibility.invalidateNormalBillingVisibility(db);
+  assert.throws(() => credits.getInvoiceFinancialsBatch(reader, ids), /Vizibilitatea/);
+});
+
+test('mixed batches reject a hidden store or line before any write, even with repeated visible IDs', t => {
+  const { db, repo } = fixture();
+  t.after(() => db.close());
+  visibility.replaceNormalBillingVisibility(db, [2]);
+  const before = db.prepare('SELECT total_changes()').pluck().get();
+  const orders = [{storeId:1},{storeId:1},{storeId:2}];
+  assert.throws(() => repo.createWeeklyInvoices(orders,'2026-09-20'), /nu este disponibilă/);
+  assert.throws(() => repo.createInvoiceBatchFromSync(orders,'2026-09-20'), /nu este disponibilă/);
+  assert.throws(() => repo.issueCreditNote({items:[{invoiceItemId:1},{invoiceItemId:2}]}), /nu este disponibilă/);
+  assert.throws(() => repo.issueCreditNote({items:[{invoiceItemId:'1'}]}), /număr întreg/);
+  assert.equal(db.prepare('SELECT total_changes()').pluck().get(), before);
+  const page = repo.getInvoicePage({search:'absent',page:500});
+  assert.equal(page.page,1);
+  assert.equal(page.total,0);
+  assert.equal(page.rows.length,0);
+});

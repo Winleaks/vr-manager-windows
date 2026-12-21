@@ -16,9 +16,21 @@ function documentReader(kind: 'invoices' | 'credit_notes', id: number) {
 
 function assertVisible(table: 'companies' | 'stores' | 'clients' | 'invoices' | 'invoice_items' | 'payments' | 'credit_notes' | 'invoice_credit_applications', id: number) {
   requirePositiveInteger(id, 'Înregistrarea');
-  const reader = table === 'invoices' || table === 'credit_notes' ? documentReader(table, id) : normalRead();
+  const reader = table === 'invoices' || table === 'credit_notes' ? documentReader(table, id)
+    : normalRead(table === 'companies' ? id : undefined);
   if (!reader.prepare(`SELECT 1 FROM ${table} WHERE id=?`).get(id)) throw Error('Înregistrarea nu este disponibilă în facturarea normală.');
 }
+
+// One visibility check for the entire selection, before the first write. Keep
+// the original input intact so transaction-level duplicate checks still run.
+function assertSelectionVisible(table: 'stores' | 'invoice_items', input: number[]) {
+  const ids = new Set(input.map(id => requirePositiveInteger(id, 'Înregistrarea')));
+  if (!ids.size) return;
+  const count = normalRead().prepare(`SELECT count(*) FROM ${table}
+    WHERE id IN (SELECT value FROM json_each(?))`).pluck().get(JSON.stringify([...ids]));
+  if (count !== ids.size) throw Error('Înregistrarea nu este disponibilă în facturarea normală.');
+}
+
 import type { InvoiceIssuerChangeInput, InvoiceIssuerChangeOptions } from '../../../src/shared/invoiceIssuerChange.ts';
 import type { SalesIssuer } from '../../../src/shared/salesDayBook.ts';
 import { customerDebtReport, salesDayBook, outstandingReport, paymentRevisionJoin, paymentReport, statementReport, weeklyBillingStats } from '../billingReports.ts';
@@ -167,7 +179,7 @@ export function updateCompany(
 
 // Stores
 export function getStoresByCompanyId(companyId: number) {
-  return normalRead().prepare('SELECT * FROM stores WHERE company_id = ? AND COALESCE(is_one_off, 0) = 0 ORDER BY name').all(companyId);
+  return normalRead(companyId).prepare('SELECT * FROM stores WHERE company_id = ? AND COALESCE(is_one_off, 0) = 0 ORDER BY name').all(companyId);
 }
 
 export function createStore(companyId: number, name: string, address: string | null, supabaseStoreId: string | null) {
@@ -469,7 +481,7 @@ export function deletePayment(data: DeletePaymentInput) {
 }
 
 export function createInvoiceBatchFromSync(orders: InvoiceOrderInput[], invoiceDate: string) {
-  orders.forEach(order => assertVisible('stores', order.storeId));
+  assertSelectionVisible('stores', orders.map(order => order.storeId));
   return createInvoiceBatchTransaction(db, orders, invoiceDate);
 }
 
@@ -619,9 +631,18 @@ export function getInvoicePage(input: unknown) {
   const from = ` FROM invoices i JOIN stores s ON s.id=i.store_id JOIN companies c ON c.id=s.company_id JOIN clients cl ON cl.id=c.client_id LEFT JOIN invoice_identities ii ON ii.invoice_id=i.id`;
   const filter = where.length ? ` WHERE ${where.join(' AND ')}` : '';
   return db.transaction(() => {
-    const total = (connection.prepare('SELECT COUNT(*) AS total'+from+filter).get(...params) as {total:number}).total;
+    // Filter once, retaining only sort keys. Clamp a stale page after deletions
+    // inside the same read so it cannot trigger a second full-history search.
+    const ids = connection.prepare(`SELECT * FROM (
+      WITH matches AS MATERIALIZED (
+        SELECT i.id, i.invoice_date, ii.sequence_number ${from}${filter}
+      ), totals AS (SELECT COUNT(*) AS total FROM matches)
+      SELECT id, (SELECT total FROM totals) AS total FROM matches
+      ORDER BY invoice_date DESC, sequence_number DESC, id DESC
+      LIMIT 50 OFFSET (SELECT MIN(?, MAX(0, (total - 1) / 50 * 50)) FROM totals)
+    )`).all(...params, (Number(page)-1)*50) as {id:number; total:number}[];
+    const total = ids[0]?.total ?? 0;
     const currentPage = Math.min(Number(page), Math.max(1, Math.ceil(total / 50)));
-    const ids = connection.prepare('SELECT i.id'+from+filter+' ORDER BY i.invoice_date DESC, ii.sequence_number DESC, i.id DESC LIMIT 50 OFFSET ?').all(...params, (currentPage-1)*50) as {id:number}[];
     const rows = ids.length ? connection.prepare(invoiceSelect+` WHERE i.id IN (${ids.map(()=>'?').join(',')}) ORDER BY i.invoice_date DESC, ii.sequence_number DESC, i.id DESC`).all(...ids.map(row=>row.id)) as any[] : [];
     const details=invoiceListDetails(rows);
     return { page: currentPage, pageSize: 50, total, rows: rows.map(inv => {
@@ -693,7 +714,10 @@ export function getBillingStats(issuerId?: number, from?: string, to?: string) {
 }
 
 export function readCreditNoteDraft(invoiceIds?: number[]) { return getCreditNoteDraft(normalRead(), invoiceIds); }
-export function issueCreditNote(data: CreateCreditNoteInput) { data.items.forEach(item => assertVisible('invoice_items', item.invoiceItemId)); return createCreditNoteTransaction(db, data); }
+export function issueCreditNote(data: CreateCreditNoteInput) {
+  assertSelectionVisible('invoice_items', data.items.map(item => item.invoiceItemId));
+  return createCreditNoteTransaction(db, data);
+}
 export function listCreditNotes(filters?: any) { return getCreditNotes(normalRead(), filters); }
 export function readCreditNote(id: number) {
   requirePositiveInteger(id, 'Credit Note-ul');
@@ -898,6 +922,6 @@ export function getIssuerPreviewByStoreExternalId(storeExternalId: string) {
 }
 
 export function createWeeklyInvoices(orders: WeeklyInvoiceInput[], invoiceDate: string, auditContext?: WeeklyInvoiceBatchAuditContext) {
-  orders.forEach(order => assertVisible('stores', order.storeId));
+  assertSelectionVisible('stores', orders.map(order => order.storeId));
   return createWeeklyInvoiceBatchTransaction(db, orders, invoiceDate, auditContext);
 }

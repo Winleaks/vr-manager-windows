@@ -28,6 +28,7 @@ export function customerDebtReport(db: Database.Database, code: SalesIssuer, fro
     FROM invoices i JOIN invoice_identities ii ON ii.invoice_id = i.id
     JOIN stores s ON s.id = i.store_id JOIN companies c ON c.id = s.company_id
     WHERE ii.issuer_id = ? AND i.invoice_date BETWEEN ? AND ? AND i.status != 'cancelled'
+      AND i.total_amount > i.paid_amount
     ORDER BY c.name COLLATE NOCASE, c.id, i.invoice_date, ii.reference`).all(issuer.id, start, end) as
     (Omit<DebtInvoice, 'outstanding'> & { id: number })[];
   const balances = getInvoiceFinancialsBatch(db, documents.map(doc => doc.id));
@@ -89,7 +90,7 @@ export function outstandingReport(db: Database.Database, companyId: number, issu
   requirePositiveInteger(storeId, 'Magazinul');
   const invoices = db.prepare(`SELECT i.id, i.invoice_number, i.invoice_date, s.name AS store_name
     FROM invoices i JOIN stores s ON s.id = i.store_id JOIN invoice_identities ii ON ii.invoice_id = i.id
-    WHERE s.company_id = ? AND ii.issuer_id = ? AND i.store_id = ? AND i.status != 'cancelled'
+    WHERE s.company_id = ? AND ii.issuer_id = ? AND i.store_id = ? AND i.status != 'cancelled' AND i.total_amount > i.paid_amount
     ORDER BY i.invoice_date, i.id`).all(companyId, issuerId, storeId) as Array<{ id: number; invoice_number: string; invoice_date: string; store_name: string }>;
   const batch = getInvoiceFinancialsBatch(db, invoices.map(row=>row.id));
   const rows = invoices.map(row => ({ ...row, ...batch.get(row.id)! })).filter(row => row.outstanding > 0.005);
@@ -136,7 +137,7 @@ export function weeklyBillingStats(db: Database.Database, issuerId: number | und
   const id = issuerId ?? null;
   const scalar = (sql: string) => Number((db.prepare(sql).get(start, end, id, id) as { value:number }).value);
   const invoices = db.prepare(`SELECT i.id FROM invoices i JOIN invoice_identities ii ON ii.invoice_id=i.id
-    WHERE i.status != 'cancelled' AND (? IS NULL OR ii.issuer_id=?)`).all(id, id) as Array<{id:number}>;
+    WHERE i.status != 'cancelled' AND i.total_amount > i.paid_amount AND (? IS NULL OR ii.issuer_id=?)`).all(id, id) as Array<{id:number}>;
   const batch = getInvoiceFinancialsBatch(db, invoices.map(row=>row.id));
   return {
     totalInvoiced: scalar(`SELECT COALESCE(SUM(i.total_amount),0) AS value FROM invoices i JOIN invoice_identities ii ON ii.invoice_id=i.id WHERE i.invoice_date BETWEEN ? AND ? AND (? IS NULL OR ii.issuer_id=?) AND i.status!='cancelled'`),

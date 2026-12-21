@@ -243,17 +243,33 @@ function financialAmounts(row: {total_amount:number;paid_amount:number;status:st
   return { grossAmount, creditedAmount, netAmount, cashPaid, appliedCredit, outstanding, isCancelled: row.status === 'cancelled' };
 }
 
+// Use one bound JSON array for long lists. This keeps SQLite below the
+// parameter limit without rebuilding the visibility projection for every 500 IDs.
+function invoiceSelection(ids: number[]) {
+  return ids.length > 500
+    ? { sql: 'SELECT value FROM json_each(?)', params: [JSON.stringify(ids)] }
+    : { sql: ids.map(() => '?').join(','), params: ids };
+}
+
 /** Read-only batches retain the caller's visibility projection and original rounding rules. */
 export function getInvoiceFinancialsBatch(connection: SqliteDatabase, invoiceIds: number[]) {
   const result = new Map<number, ReturnType<typeof financialAmounts>>();
+  if (!invoiceIds.length) return result;
   const ids = [...new Set(invoiceIds.map(id => requirePositiveInteger(id, 'Factura')))];
-  for (let offset=0; offset<ids.length; offset+=500) {
-    const batch=ids.slice(offset,offset+500), marks=batch.map(()=>'?').join(',');
-    const rows=connection.prepare(`SELECT id,total_amount,paid_amount,status FROM invoices WHERE id IN (${marks})`).all(...batch) as Array<{id:number;total_amount:number;paid_amount:number;status:string}>;
-    const credited=new Map((connection.prepare(`SELECT link.invoice_id AS id,SUM(link.credited_total) AS amount FROM credit_note_invoice_links link JOIN credit_notes cn ON cn.id=link.credit_note_id WHERE cn.status='issued' AND link.invoice_id IN (${marks}) GROUP BY link.invoice_id`).all(...batch) as {id:number;amount:number}[]).map(r=>[r.id,r.amount]));
-    const applied=new Map((connection.prepare(`SELECT invoice_id AS id,SUM(amount) AS amount FROM invoice_credit_applications WHERE reversed_at IS NULL AND invoice_id IN (${marks}) GROUP BY invoice_id`).all(...batch) as {id:number;amount:number}[]).map(r=>[r.id,r.amount]));
-    for(const row of rows) result.set(row.id,financialAmounts(row,credited.get(row.id)||0,applied.get(row.id)||0));
-  }
+  const { sql, params } = invoiceSelection(ids);
+  type Total = { id: number; amount: number };
+  const credited = new Map((connection.prepare(`
+    SELECT link.invoice_id AS id,SUM(link.credited_total) AS amount FROM credit_note_invoice_links link
+    JOIN credit_notes cn ON cn.id=link.credit_note_id
+    WHERE cn.status='issued' AND link.invoice_id IN (${sql}) GROUP BY link.invoice_id
+  `).all(...params) as Total[]).map(row => [row.id, row.amount]));
+  const applied = new Map((connection.prepare(`
+    SELECT invoice_id AS id,SUM(amount) AS amount FROM invoice_credit_applications
+    WHERE reversed_at IS NULL AND invoice_id IN (${sql}) GROUP BY invoice_id
+  `).all(...params) as Total[]).map(row => [row.id, row.amount]));
+  const rows = connection.prepare(`SELECT id,total_amount,paid_amount,status FROM invoices WHERE id IN (${sql})`)
+    .iterate(...params) as Iterable<{id:number;total_amount:number;paid_amount:number;status:string}>;
+  for (const row of rows) result.set(row.id, financialAmounts(row, credited.get(row.id) || 0, applied.get(row.id) || 0));
   return result;
 }
 
@@ -342,16 +358,16 @@ export function getCreditNoteDraft(connection: SqliteDatabase, invoiceIdsInput?:
   });
   const productIds = new Map<string, number | null>();
   const byInvoice = new Map<number, any[]>();
-  for (let offset = 0; offset < eligible.length; offset += 500) {
-    const ids = eligible.slice(offset, offset + 500).map(row => row.id);
+  if (eligible.length) {
+    const selection = invoiceSelection(eligible.map(row => row.id));
     const lines = connection.prepare(`
       SELECT item.*,
         COALESCE((SELECT SUM(cni.quantity) FROM credit_note_items cni JOIN credit_notes cn ON cn.id = cni.credit_note_id WHERE cni.source_invoice_item_id = item.id AND cn.status = 'issued'), 0) AS credited_quantity,
         COALESCE((SELECT SUM(cni.total_amount) FROM credit_note_items cni JOIN credit_notes cn ON cn.id = cni.credit_note_id WHERE cni.source_invoice_item_id = item.id AND cn.status = 'issued'), 0) AS credited_value,
         COALESCE((SELECT SUM(cni.vat_amount) FROM credit_note_items cni JOIN credit_notes cn ON cn.id = cni.credit_note_id WHERE cni.source_invoice_item_id = item.id AND cn.status = 'issued'), 0) AS credited_vat
-      FROM invoice_items item WHERE item.invoice_id IN (${ids.map(() => '?').join(',')})
+      FROM invoice_items item WHERE item.invoice_id IN (${selection.sql})
       ORDER BY item.invoice_id, CASE WHEN item.product_order IS NULL THEN 1 ELSE 0 END, item.product_order, item.id
-    `).all(...ids) as any[];
+    `).iterate(...selection.params) as Iterable<any>;
     for (const line of lines) {
       const group = byInvoice.get(line.invoice_id) ?? [];
       group.push(line);
