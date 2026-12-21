@@ -122,7 +122,26 @@ if (serveOnly) {
     const protectedClients = page.getByRole('button', { name: 'Clienți & Entități', exact: true });
     assert.equal(await protectedClients.isEnabled(), true, 'background upload must not disable navigation');
     await protectedClients.click();
-    await page.getByRole('button', { name: 'Deschide profilul Fixture Company', exact: true }).click();
+    const profileButton = page.getByRole('button', { name: 'Deschide profilul Fixture Company', exact: true });
+    await profileButton.waitFor();
+    await page.evaluate(() => {
+      const registry = window.desktopApi.protectedRegistry;
+      window.profileReads = [];
+      for (const name of ['getInvoices', 'getPayments', 'getCreditBalances', 'getCreditNotes']) {
+        const read = registry[name];
+        registry[name] = (...args) => { window.profileReads.push(name); return read(...args); };
+      }
+    });
+    await profileButton.click();
+    await page.getByText('#TEST-P1', { exact: true }).waitFor();
+    const reads = () => page.evaluate(() => window.profileReads.splice(0));
+    const initialReads = await reads();
+    const group = ['getInvoices', 'getPayments', 'getCreditBalances', 'getCreditNotes'];
+    // The development fixture uses React StrictMode, which mounts effects twice.
+    assert.deepEqual(initialReads, [...group, ...group]);
+    await page.getByRole('button', { name: 'Reîncarcă facturile' }).click();
+    assert.deepEqual(await reads(), group);
+    assert.equal(await page.getByText('#OTHER-2', { exact: true }).count(), 0);
     await page.getByRole('button', { name: 'Editează factura', exact: true }).click();
     await edit(page.getByLabel('Cantitate 1', { exact: true }), '3.5');
     await page.evaluate(() => window.__inputTest.setProtectedSync({ state: 'synced', pending: 0 }));

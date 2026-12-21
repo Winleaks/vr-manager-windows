@@ -65,7 +65,7 @@ export function DailyCash() {
     if ((await confirmAction('Ești sigur că vrei să ștergi această tranzacție din registru?'))) {
       try {
         await api.dailyCash.deleteTransaction(id, expectedRevision);
-        await refreshDay(true);
+        await refreshDay();
       } catch (error: any) {
         if (isStaleDriverReceipt(error)) {
           await refreshDay();

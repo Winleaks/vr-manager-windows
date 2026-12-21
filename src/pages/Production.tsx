@@ -1,3 +1,4 @@
+import { useProductCatalog } from '../hooks/useProductCatalog';
 import {productionUnit,officeProductionDay} from '../shared/pastryDaily';
 import {registerPastryProduction} from './registerPastryProduction';
 import {PastryEdit} from './PastryEdit';
@@ -11,7 +12,6 @@ import { NumericInput } from '../components/NumericInput';
 
 export default function Production() {
   const [productions, setProductions] = useState<ManualProduction[]>([]);
-  const [finishedProducts, setFinishedProducts] = useState<any[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   const [selectedDay, setSelectedDay] = useState(()=>officeProductionDay());
@@ -62,16 +62,18 @@ export default function Production() {
   const [notes, setNotes] = useState('');
   const [items, setItems] = useState([{ finished_product_id: '', quantity_produced: '1' }]);
 
-  const pastryOptions=new Set((snapshot?.report.products??[]).map(p=>p.id));
-  const localOptions=finishedProducts.filter(fp=>{
-    const pastryId=snapshot?.report.aliases?.[fp.external_product_id] || fp.pastry_product_id || (pastryOptions.has(fp.external_product_id)?fp.external_product_id:null);
-    if(!pastryId)return true;
-    return false;
-  });
-  const choices=[
-    ...(snapshot?.report.products??[]).filter(p=>p.active!==false).map(p=>({value:'pastry:'+p.id,label:pastryName(p),unit:p.stockUnit,order:p.displayOrder})),
-    ...localOptions.map(p=>({value:String(p.id),label:p.name,unit:p.production_unit,order:p.display_order})),
-  ].sort((a,b)=>(a.order??Infinity)-(b.order??Infinity)||a.label.localeCompare(b.label,'ro'));
+  const {catalog, failed: catalogFailed, retry} = useProductCatalog('production', isModalOpen);
+  const choices = React.useMemo(() => {
+    if (!catalog) return [];
+    const products = snapshot?.report.products ?? [];
+    const pastryOptions = new Set(products.map(p => p.id));
+    const localOptions = catalog.products.filter(fp =>
+      !snapshot?.report.aliases?.[fp.external_product_id] && !fp.pastry_product_id && !pastryOptions.has(fp.external_product_id));
+    return [
+      ...products.filter(p => p.active !== false).map(p => ({value:'pastry:'+p.id,label:pastryName(p),unit:p.stockUnit,order:p.displayOrder})),
+      ...localOptions.map(p => ({value:String(p.id),label:p.name,unit:p.production_unit,order:p.display_order})),
+    ].sort((a,b) => (a.order??Infinity)-(b.order??Infinity)||a.label.localeCompare(b.label,'ro'));
+  }, [catalog, snapshot]);
   const hasPastry=items.some(item=>item.finished_product_id.startsWith('pastry:'));
   const [saveError,setSaveError]=useState('');
 
@@ -83,10 +85,9 @@ export default function Production() {
   const loadData = useCallback(async () => {
     const id = ++manualRequest.current;
     try {
-      const [entries, products] = await Promise.all([api.productions.getAll(day), api.finishedProducts.getAll()]);
+      const entries = await api.productions.getAll(day);
       if (id !== manualRequest.current) return;
       setProductions(entries);
-      setFinishedProducts(products);
       setManualLoaded(true);
       setManualError('');
     } catch {
@@ -104,6 +105,7 @@ export default function Production() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!catalog) return;
     const validItems = items.filter(i => i.finished_product_id);
     if (validItems.length === 0) {
       notify("Selectați cel puțin un produs finit!");
@@ -214,6 +216,8 @@ export default function Production() {
                 &times;
               </button>
             </div>
+            {catalogFailed ? <p className="p-6" role="alert">Catalogul nu a putut fi încărcat. <button className="underline" onClick={retry}>Reîncearcă</button></p> :
+             !catalog ? <p className="p-6" role="status">Se încarcă produsele…</p> :
             <form onSubmit={handleSave} className="p-6 space-y-4"><fieldset disabled={saving} className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Data Producției</label>
@@ -298,7 +302,7 @@ export default function Production() {
                 </button>
               </div>
               </fieldset>
-            </form>
+            </form>}
           </div>
         </div>
       )}

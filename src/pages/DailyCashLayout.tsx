@@ -1,3 +1,4 @@
+import { useProductCatalog } from '../hooks/useProductCatalog';
 import { useCashRole } from '../hooks/useCashRole';
 import { notify } from '../utils/feedback';
 import { useState, useEffect, useRef } from 'react';
@@ -24,7 +25,10 @@ function DailyCashSidebar() {
   const location = useLocation();
   const isActive = (path: string) => location.pathname === path;
 
-  const { activeDay, drivers, employees, products, refreshDay, isModalOpen, closeModal } = useCashStore();
+  const { activeDay, drivers, refreshDay, isModalOpen, closeModal } = useCashStore();
+
+  const { catalog, failed: catalogFailed, retry } = useProductCatalog('sale', isModalOpen === 'vanzare', activeDay?.id);
+  const { employees, products } = catalog ?? { employees: [], products: [] };
 
   // Form states
   const [inData, setInData] = useState({ category: 'driver_collection', amount: '', reference_id: '', reference_name: '', notes: '' });
@@ -129,6 +133,7 @@ function DailyCashSidebar() {
   };
 
   const handleSaleSubmit = async () => {
+    if (!catalog) return;
     if (saleData.items.length === 0) {
       setSaleError('Adaugă cel puțin un produs pe bon.');
       return;
@@ -155,7 +160,7 @@ function DailyCashSidebar() {
       items: saleData.items
     });
     setSaleData({ reference_id: '', reference_name: '', items: [] });
-    await refreshDay(true);
+    await refreshDay();
     closeModal();
   };
 
@@ -357,6 +362,8 @@ function DailyCashSidebar() {
               <button disabled={submitting} onClick={closeModal} className="text-slate-400 hover:text-slate-600">&times;</button>
             </div>
 
+            {catalogFailed ? <p className="p-6" role="alert">Catalogul nu a putut fi încărcat. <button className="underline" onClick={retry}>Reîncearcă</button></p> :
+             !catalog ? <p className="p-6" role="status">Se încarcă produsele și angajații…</p> :
             <div inert={submitting} className="flex flex-col md:flex-row flex-1 overflow-hidden">
               {/* Partea Stanga: Client & Produse */}
               <div className="w-full md:w-2/3 p-5 border-r border-slate-100 overflow-y-auto space-y-6">
@@ -497,7 +504,7 @@ function DailyCashSidebar() {
                 </div>
               </div>
 
-            </div>
+            </div>}
           </div>
         </div>
       )}

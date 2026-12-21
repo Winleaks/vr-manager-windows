@@ -70,7 +70,7 @@ try {
     return {ms:Math.round(elapsed*10)/10,calls};
    },{link,title});
    if(link==='Daily Cash'){
-    assert.deepEqual(result.calls.sort(),['day','drivers','employees','products','role','transactions','dailyReport'].sort());
+    assert.deepEqual(result.calls.sort(),['day','drivers','role','transactions','dailyReport'].sort());
     assert.equal(await page.evaluate(()=>window.from),'2030-02-03');
    }
    if(link==='Facturare')assert.deepEqual(result.calls.sort(),['issuers','stats']);
@@ -94,6 +94,76 @@ try {
   assert.equal(book.worksheets[0].getCell(cell).value,value);
  }
  assert.equal(files.filter(f=>f.includes('exceljs.bare')).length,1);
+ // No speculative reads for drafts or catalogues. Use real routes with mock IPC.
+ await page.evaluate(()=>{
+  const api=window.desktopApi;
+  window.calls=[];window.writes=[];
+  api.system.getDeviceRole=async()=>({role:window.writer?'writer':'viewer'});
+  api.billing.getCreditNotes=async()=>[];
+  api.billing.getCreditNoteDraft=async()=>{window.calls.push('draft');return [];};
+  api.productions.getAll=async()=>[];
+  api.productions.pastryReport=async day=>({online:true,writer:window.writer,updated:new Date().toISOString(),
+   report:{day,activeDay:day,products:[],lots:[],totals:[],pending:[],journal:[]}});
+  api.productions.add=async(...args)=>window.writes.push(args);
+  api.dailyCash.getActiveDay=async()=>({id:9,date:'2030-02-03',opening_balance:50,current_balance:50});
+  api.dailyCash.addTransaction=async row=>window.writes.push(row);
+  api.finishedProducts.getAll=async()=>{
+   window.calls.push('products');
+   if(window.fail)throw Error('offline');
+   return [{name:'Test bun',id:7,is_active:1,production_unit:'piece',standard_price:3,current_stock:10},
+    {name:'Disabled',id:8,is_active:0,production_unit:'piece'}];
+  };
+  api.employees.getAll=async()=>{window.calls.push('employees');return [{id:4,name:'Test employee',is_active:1}];};
+  location.hash='/facturare/credit-notes?invoice=1';
+ });
+ await page.getByRole('heading',{name:'Credit Notes',exact:true}).waitFor();
+ await page.evaluate(()=>location.hash='/stoc/productie');
+ await page.getByText('Nicio producție pentru această zi.').waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.calls),[]);
+ await page.evaluate(()=>{window.writer=true;location.hash='/facturare/credit-notes';});
+ const create=page.getByRole('button',{name:'Creează Credit Note'});
+ await create.waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.calls),[]);
+ await create.click();
+ await page.getByText(/Nu există facturi eligibile/).waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.calls),['draft']);
+ await page.evaluate(()=>{window.fail=true;location.hash='/stoc/productie';});
+ const add=page.getByRole('button',{name:'Înregistrează producție'});
+ await add.click();
+ const dialog=page.getByRole('dialog');
+ await dialog.getByRole('alert').waitFor();
+ assert.equal(await dialog.locator('form').count(),0);
+ await page.evaluate(()=>window.fail=false);
+ await dialog.getByText('Reîncearcă').click();
+ await dialog.locator('select').selectOption('7');
+ await dialog.getByRole('button',{name:'Înregistrează',exact:true}).click();
+ await dialog.waitFor({state:'hidden'});
+ assert.equal(await page.evaluate(()=>window.writes[0][0]),7);
+ assert.deepEqual(await page.evaluate(()=>window.calls),['draft','products','products']);
+ await page.evaluate(()=>{window.calls=[];location.hash='/daily-cash/vanzari';});
+ const sale=page.getByRole('button',{name:'Adaugă',exact:true});
+ await sale.waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.calls),[]);
+ await sale.click();
+ const product=page.locator('select').filter({hasText:'Alege Produs'});
+ await product.selectOption('7');
+ assert.equal(await product.locator('option[value="8"]').count(),0);
+ await page.locator('select').filter({hasText:'Test employee'}).selectOption('4');
+ const line=page.getByText('2. Adaugă Produs pe Bon').locator('..');
+ await line.locator('input').first().fill('2');
+ await line.locator('button').click();
+ await page.getByText('Încasează (Cash)').click();
+ await page.getByText('Încasează (Cash)').waitFor({state:'hidden'});
+ const writes=await page.evaluate(()=>window.writes);
+ assert.equal(writes.length,2);
+ assert.equal(writes[1].amount,6);
+ assert.equal(writes[1].reference_id,4);
+ assert.deepEqual(writes[1].items,[{finished_product_id:7,quantity:2,unit_price:3}]);
+ assert.deepEqual(await page.evaluate(()=>window.calls),['products','employees']);
+ await sale.click();
+ await product.waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.calls),['products','employees','products','employees']);
+ console.log('PASS Viewer, deferred credit drafts, production retry, sale payload and fresh stock on reopen');
  // Fast keyboard navigation must work even if there was no idle time on the Hub.
  await page.addInitScript(()=>{window.requestIdleCallback=()=>1;});
  await page.goto('http://127.0.0.1:5178/index.html');
