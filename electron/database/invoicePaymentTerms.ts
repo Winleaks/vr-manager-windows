@@ -8,6 +8,29 @@ export function readInvoicePaymentTerms(db: Database.Database, id: number, issue
     : 'SELECT period_start,period_end FROM invoice_import_batches WHERE invoice_id=?').get(id) as {period_start:string;period_end:string}|undefined;
   return invoicePaymentTerms(issued,period?.period_start,period?.period_end,!!period);
 }
+
+// Preserve the most recent import across reissues, including on older databases.
+export function readInvoiceTermsBatch(db: Database.Database, ids: number[]) {
+  type Period = { root: number; period_start: string; period_end: string };
+  const periods = new Map<number, Period>();
+  const replacements = ids.length && db.prepare("SELECT 1 FROM sqlite_master WHERE name='invoice_replacements'").get();
+  for (let offset = 0; offset < ids.length; offset += 500) {
+    const batch = ids.slice(offset, offset + 500);
+    const marks = batch.map(() => '?').join(',');
+    const found = db.prepare(replacements ? `WITH RECURSIVE lineage(root,id) AS (
+      SELECT id,id FROM invoices WHERE id IN (${marks})
+      UNION SELECT l.root,r.cancelled_invoice_id FROM invoice_replacements r JOIN lineage l ON r.replacement_invoice_id=l.id
+    ) SELECT l.root,b.period_start,b.period_end FROM lineage l JOIN invoice_import_batches b ON b.invoice_id=l.id
+      ORDER BY b.id DESC` : `SELECT invoice_id AS root,period_start,period_end FROM invoice_import_batches WHERE invoice_id IN (${marks})`
+    ).all(...batch) as Period[];
+    for (const row of found) if (!periods.has(row.root)) periods.set(row.root, row);
+  }
+  return (row: {id: number; invoice_date: string}) => {
+    const period = periods.get(row.id);
+    return invoicePaymentTerms(row.invoice_date, period?.period_start, period?.period_end, !!period);
+  };
+}
+
 /** Upgrade v24 installations without replacing prepared financial publications or PDFs. */
 export function installSameDayInvoicePaymentTerms(db: Database.Database) {
   db.exec(`

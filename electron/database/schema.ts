@@ -344,6 +344,8 @@ CREATE INDEX IF NOT EXISTS idx_raw_materials_category ON raw_materials(category_
 CREATE INDEX IF NOT EXISTS idx_finished_products_category ON finished_products(category_id);
 CREATE INDEX IF NOT EXISTS idx_recipe_items_recipe ON recipe_items(recipe_id);
 CREATE INDEX IF NOT EXISTS idx_recipe_items_raw_material ON recipe_items(raw_material_id);
+CREATE INDEX IF NOT EXISTS idx_productions_day_created ON productions(production_date DESC, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_stock_movements_created ON stock_movements(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_productions_product_date ON productions(finished_product_id, production_date);
 CREATE INDEX IF NOT EXISTS idx_stock_movements_raw_material ON stock_movements(raw_material_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_finished_product_movements_fp ON finished_product_movements(finished_product_id, created_at);

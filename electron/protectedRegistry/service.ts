@@ -18,7 +18,7 @@ import { protectedInvoiceOutstanding } from './invoiceOutstanding.ts';
 import { protectedStatementReport, validateProtectedStatement } from './statement.ts';
 import { generateStatementPdf } from '../reports/statementPdf.ts';
 import type { ProtectedStatementInput } from '../../src/shared/protectedStatement.ts';
-import { invoiceBalanceRows, displayInvoices, displayApplications, displayBalances, displayNotes, profileDocuments, protectedCompanyProfile } from './companyProfile.ts';
+import { invoiceBalanceRows, displayInvoices, displayApplications, displayBalances, displayNotes, invoiceListRows, protectedCreditDraft, viewerCompanies, protectedCompanyProfile } from './companyProfile.ts';
 import { protectedPaymentDisplay } from './paymentDisplay.ts';
 import { prepareTransferredPortalDocuments, prepareProtectedBillingDeliveries, publishProtectedBillingVault, protectedPublicationCompanyIds, queueNormalPublicationAfterProtected } from './billingPublication.ts';
 import { invoicePaymentTerms } from '../../src/shared/invoicePaymentTerms.ts';
@@ -1009,17 +1009,7 @@ export async function getProtectedRegistryOverview(webContentsId: number, from?:
 
 export async function listProtectedRegistryCompanies(webContentsId: number) {
   const session = await freshSession(webContentsId);
-  if (session.role === 'viewer') {
-    const keys = new Set([...session.vault.assignments.map(row => row.companyKey), ...session.vault.invoices.map(row => row.companyKey)]);
-    return [...keys].map(key => {
-      const assignment = session.vault.assignments.find(row => row.companyKey === key);
-      const invoices = session.vault.invoices.filter(row => row.companyKey === key);
-      const last = invoices.at(-1);
-      const stores = new Map(invoices.map(row => [row.storeId, { id: row.storeId, name: row.storeName, address: row.storeSnapshot.address }]));
-      return { id: assignment?.localCompanyId ?? last?.companyId, companyKey: key, name: assignment?.companyName || last?.companyName || 'Companie istorică',
-        address: last?.companySnapshot.address, stores: [...stores.values()], assigned: Boolean(assignment) };
-    });
-  }
+  if (session.role === 'viewer') return viewerCompanies(session.vault);
   const companies = billingRepo.getProtectedCompanyDirectory() as any[];
   const assigned = new Set(session.vault.assignments.map((entry) => entry.companyKey));
   return companies.map((company) => ({
@@ -1646,6 +1636,7 @@ export async function createProtectedManualInvoice(webContentsId: number, input:
 
 export async function listProtectedInvoices(webContentsId: number, mode?: unknown) {
   const session = await freshSession(webContentsId);
+  if (mode === 'list') return invoiceListRows(session.vault);
   return mode === 'balances' ? invoiceBalanceRows(session.vault) : displayInvoices(session.vault);
 }
 
@@ -2091,22 +2082,7 @@ function applyProtectedStockReturns(note: ProtectedCreditNote, reverse = false) 
 
 export async function getProtectedCreditNoteDraft(webContentsId: number, companyId?: number, key?: string) {
   const session = await freshSession(webContentsId);
-  const invoices = companyId !== undefined && key
-    ? profileDocuments(session.vault.invoices, session.vault, companyId, key)
-    : session.vault.invoices;
-  return invoices.filter((invoice) => (companyId === undefined || invoice.companyId === companyId) && invoice.status !== 'cancelled' && invoice.creditedAmount < invoice.totalAmount - 0.005).map((invoice) => ({
-    ...invoice,
-    creditApplied: activeCreditApplied(session.vault, invoice.id),
-    outstanding: Math.max(0, invoice.totalAmount - invoice.paidAmount - invoice.creditedAmount - activeCreditApplied(session.vault, invoice.id)),
-    items: invoice.items.map((item) => {
-      const credited = session.vault.creditNotes.filter((note) => note.status === 'issued').flatMap((note) => note.items).filter((entry) => entry.sourceInvoiceItemId === item.id);
-      return {
-        ...item,
-        creditedQuantity: credited.reduce((sum, entry) => sum + entry.quantity, 0),
-        creditedValue: credited.reduce((sum, entry) => sum + entry.totalPrice, 0),
-      };
-    }),
-  }));
+  return protectedCreditDraft(session.vault, companyId, key);
 }
 
 export async function createProtectedCreditNote(webContentsId: number, input: any, operationId: unknown) {

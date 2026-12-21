@@ -34,7 +34,7 @@ export function ProtectedViewer({ onLocked }: { onLocked: () => void }) {
     try {
       await api.protectedRegistry.refreshViewer();
       const [companies, invoices, payments, notes, balances] = await Promise.all([
-        api.protectedRegistry.getCompanies(), api.protectedRegistry.getInvoices(), api.protectedRegistry.getPayments(),
+        api.protectedRegistry.getCompanies(), api.protectedRegistry.getInvoices('list'), api.protectedRegistry.getPayments(),
         api.protectedRegistry.getCreditNotes(), api.protectedRegistry.getCreditBalances(),
       ]);
       if (request === epoch.current) { setData({ companies: orderProtectedCompanies(companies, invoices), invoices, payments, notes, balances }); setUpdated(new Date().toLocaleTimeString('ro-RO')); }

@@ -32,6 +32,12 @@ export function displayInvoices(vault: Vault) {
     .map(invoice => ({ ...invoice, ...amounts(invoice) }));
 }
 
+// Lists, receipts and statements use IDs to access the complete document.
+export function invoiceListRows(vault: Vault) {
+  return displayInvoices(vault).map(({ items: _items, companySnapshot: _company,
+    storeSnapshot: _store, issuerSnapshot: _issuer, ...row }) => row);
+}
+
 export function displayNotes(vault: Vault) {
   return [...vault.creditNotes].sort((a, b) => b.issueDate.localeCompare(a.issueDate) || b.sequenceNumber - a.sequenceNumber);
 }
@@ -91,12 +97,60 @@ export function protectedCompanyProfile(vault: Vault, id: number, key: string) {
     creditApplications: vault.creditApplications.filter(belongs),
   };
   return {
-    // Edit, PDF and credit-note drafts read the original document by ID.
-    invoices: displayInvoices(scoped).map(({ items: _items, companySnapshot: _company,
-      storeSnapshot: _store, issuerSnapshot: _issuer, ...row }) => row),
+    invoices: invoiceListRows(scoped),
     payments: protectedPaymentDisplay(scoped),
     balances: displayBalances(scoped),
     notes: displayNotes(scoped),
     applications: displayApplications(scoped).filter(row => row.companyKey === key),
   };
+}
+
+export function protectedCreditDraft(vault: Vault, companyId?: number, key?: string) {
+  const rows = companyId !== undefined && key
+    ? profileDocuments(vault.invoices, vault, companyId, key) : vault.invoices;
+  const invoices = rows.filter(row => (companyId === undefined || row.companyId === companyId)
+    && row.status !== 'cancelled' && row.creditedAmount < row.totalAmount - 0.005);
+  if (!invoices.length) return [];
+  const amounts = invoiceAmounts(vault);
+  const totals = new Map<string, { creditedQuantity: number; creditedValue: number }>();
+  for (const note of vault.creditNotes) {
+    if (note.status !== 'issued') continue;
+    for (const item of note.items) {
+      const total = totals.get(item.sourceInvoiceItemId) ?? { creditedQuantity: 0, creditedValue: 0 };
+      total.creditedQuantity += item.quantity;
+      total.creditedValue += item.totalPrice;
+      totals.set(item.sourceInvoiceItemId, total);
+    }
+  }
+  return invoices.map(invoice => {
+    const { appliedCredit, outstanding } = amounts(invoice);
+    return {
+      ...invoice, creditApplied: appliedCredit, outstanding,
+      items: invoice.items.map(item => ({
+        ...item, ...(totals.get(item.id) ?? { creditedQuantity: 0, creditedValue: 0 }),
+      })),
+    };
+  });
+}
+
+export function viewerCompanies(vault: Vault) {
+  const assignments = new Map<string, Vault['assignments'][number]>();
+  for (const row of vault.assignments) {
+    if (!assignments.has(row.companyKey)) assignments.set(row.companyKey, row);
+  }
+  const groups = new Map<string, Vault['invoices']>();
+  for (const row of vault.invoices) {
+    const group = groups.get(row.companyKey) ?? [];
+    group.push(row);
+    groups.set(row.companyKey, group);
+  }
+  const keys = new Set([...assignments.keys(), ...groups.keys()]);
+  return [...keys].map(key => {
+    const assignment = assignments.get(key);
+    const invoices = groups.get(key) ?? [];
+    const last = invoices.at(-1);
+    const stores = new Map(invoices.map(row => [row.storeId, { id: row.storeId, name: row.storeName, address: row.storeSnapshot.address }]));
+    return { id: assignment?.localCompanyId ?? last?.companyId, companyKey: key, name: assignment?.companyName || last?.companyName || 'Companie istorică',
+      address: last?.companySnapshot.address, stores: [...stores.values()], assigned: Boolean(assignment) };
+  });
 }

@@ -1,8 +1,7 @@
 import { resolveVrBakerEntities } from '../../integrations/vrBakerEntities';
 import { db } from '../db';
 import { readRevision } from '../readRevision.ts';
-import { invoicePaymentTerms } from '../../../src/shared/invoicePaymentTerms.ts';
-import { readInvoicePaymentTerms } from '../invoicePaymentTerms';
+import { readInvoicePaymentTerms, readInvoiceTermsBatch } from '../invoicePaymentTerms';
 import { normalBillingReadDatabase } from '../normalBillingVisibility';
 const normalRead = (companyId?: number) => normalBillingReadDatabase(db, companyId);
 function assertVisible(table: 'companies' | 'stores' | 'clients' | 'invoices' | 'invoice_items' | 'payments' | 'credit_notes' | 'invoice_credit_applications', id: number) {
@@ -535,22 +534,11 @@ function invoiceItemsBatch(reader: typeof db, ids: number[]) {
 function invoiceListDetails(rows: {id:number; invoice_date:string}[]) {
   const ids=rows.map(row=>row.id);
   const financials=getInvoiceFinancialsBatch(db,ids);
-  type Period = { root:number; period_start:string; period_end:string };
-  const periods=new Map<number,Period>();
-  for (let offset=0;offset<ids.length;offset+=500) {
-    const batch=ids.slice(offset,offset+500);
-    const found=db.prepare(`WITH RECURSIVE lineage(root,id) AS (
-      SELECT id,id FROM invoices WHERE id IN (${batch.map(()=>'?').join(',')})
-      UNION SELECT l.root,r.cancelled_invoice_id FROM invoice_replacements r JOIN lineage l ON r.replacement_invoice_id=l.id
-    ) SELECT l.root,b.period_start,b.period_end FROM lineage l JOIN invoice_import_batches b ON b.invoice_id=l.id
-      ORDER BY b.id DESC`).all(...batch) as Period[];
-    for(const row of found) if(!periods.has(row.root)) periods.set(row.root,row);
-  }
+  const terms = readInvoiceTermsBatch(db, ids);
   return (row: {id:number; invoice_date:string}) => {
-    const period=periods.get(row.id);
     const amounts=financials.get(row.id);
     if (!amounts) throw Error('Factura nu există.');
-    return { ...invoicePaymentTerms(row.invoice_date,period?.period_start,period?.period_end,!!period), ...amounts };
+    return { ...terms(row), ...amounts };
   };
 }
 

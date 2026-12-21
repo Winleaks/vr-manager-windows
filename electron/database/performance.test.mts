@@ -66,3 +66,17 @@ test('Viewer has only read access to optimized inventory and sync paths', () => 
     assert.equal(isChannelAllowedForRole('viewer',channel),false);
   }
 });
+
+test('production day and recent stock history have ordered indexes without temporary sorts', t => {
+  const db = new Database(':memory:');
+  t.after(() => db.close());
+  db.exec(initialSchema);
+  for (const [sql, index] of [
+    ["SELECT p.* FROM productions p JOIN finished_products fp ON p.finished_product_id=fp.id WHERE p.production_date='2026-01-01' ORDER BY p.production_date DESC,p.created_at DESC", 'idx_productions_day_created'],
+    ['SELECT sm.* FROM stock_movements sm JOIN raw_materials rm ON rm.id=sm.raw_material_id ORDER BY sm.created_at DESC LIMIT 100', 'idx_stock_movements_created'],
+  ]) {
+    const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all().map((row: any) => row.detail).join(' ');
+    assert.ok(plan.includes(index), plan);
+    assert.doesNotMatch(plan, /TEMP B-TREE/);
+  }
+});

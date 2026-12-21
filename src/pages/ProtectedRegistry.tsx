@@ -445,7 +445,7 @@ function InvoicesPanel({ onCreditNote, onPayment, profileInvoices, refreshProfil
     setLoading(true); setLoadError('');
     try {
       if (refreshProfile) await refreshProfile(saved);
-      else setInvoices(await api.protectedRegistry.getInvoices());
+      else setInvoices(await api.protectedRegistry.getInvoices('list'));
     } catch (error) { setLoadError(errorMessage(error)); }
     finally { setLoading(false); }
   }, [refreshProfile]);
@@ -557,7 +557,7 @@ function PaymentsPanel({ initialInvoice, profileCompany, profileData, onPaid, pr
     try {
       const [nextCompanies, nextPayments, nextBalances, nextInvoices, nextApplications] = await Promise.all([
         api.protectedRegistry.getCompanies(), api.protectedRegistry.getPayments(), api.protectedRegistry.getCreditBalances(),
-        api.protectedRegistry.getInvoices(), api.protectedRegistry.getCreditApplications(),
+        api.protectedRegistry.getInvoices('list'), api.protectedRegistry.getCreditApplications(),
       ]);
       if (version !== request.current) return;
       const assigned = nextCompanies.filter((row: any) => row.assigned);

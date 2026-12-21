@@ -334,17 +334,36 @@ export function getCreditNoteDraft(connection: SqliteDatabase, invoiceIdsInput?:
     JOIN invoice_identities ii ON ii.invoice_id = i.id JOIN billing_issuers bi ON bi.id = ii.issuer_id
     WHERE ${conditions.join(' AND ')} ORDER BY i.invoice_date, i.id
   `).all(...params) as any[];
-  return invoices.map((invoice) => {
-    const financials = getInvoiceFinancials(connection, invoice.id);
-    const items = (connection.prepare(`
+  const amounts = getInvoiceFinancialsBatch(connection, invoices.map(row => row.id));
+  const eligible = invoices.filter(row => {
+    const financials = amounts.get(row.id);
+    if (!financials) throw new Error('Factura nu există.');
+    return financials.creditedAmount < financials.grossAmount - EPSILON;
+  });
+  const productIds = new Map<string, number | null>();
+  const byInvoice = new Map<number, any[]>();
+  for (let offset = 0; offset < eligible.length; offset += 500) {
+    const ids = eligible.slice(offset, offset + 500).map(row => row.id);
+    const lines = connection.prepare(`
       SELECT item.*,
         COALESCE((SELECT SUM(cni.quantity) FROM credit_note_items cni JOIN credit_notes cn ON cn.id = cni.credit_note_id WHERE cni.source_invoice_item_id = item.id AND cn.status = 'issued'), 0) AS credited_quantity,
         COALESCE((SELECT SUM(cni.total_amount) FROM credit_note_items cni JOIN credit_notes cn ON cn.id = cni.credit_note_id WHERE cni.source_invoice_item_id = item.id AND cn.status = 'issued'), 0) AS credited_value,
         COALESCE((SELECT SUM(cni.vat_amount) FROM credit_note_items cni JOIN credit_notes cn ON cn.id = cni.credit_note_id WHERE cni.source_invoice_item_id = item.id AND cn.status = 'issued'), 0) AS credited_vat
-      FROM invoice_items item WHERE item.invoice_id = ?
-      ORDER BY CASE WHEN item.product_order IS NULL THEN 1 ELSE 0 END, item.product_order, item.id
-    `).all(invoice.id) as any[]).map((item) => {
-      const finishedProductId = resolveFinishedProduct(connection, item);
+      FROM invoice_items item WHERE item.invoice_id IN (${ids.map(() => '?').join(',')})
+      ORDER BY item.invoice_id, CASE WHEN item.product_order IS NULL THEN 1 ELSE 0 END, item.product_order, item.id
+    `).all(...ids) as any[];
+    for (const line of lines) {
+      const group = byInvoice.get(line.invoice_id) ?? [];
+      group.push(line);
+      byInvoice.set(line.invoice_id, group);
+    }
+  }
+  return eligible.map(invoice => {
+    const items = (byInvoice.get(invoice.id) ?? []).map(item => {
+      // Cache only within this read, including ambiguous and missing products.
+      const key = JSON.stringify([item.finished_product_id, item.external_product_id, item.product_name, item.product_name_ro]);
+      if (!productIds.has(key)) productIds.set(key, resolveFinishedProduct(connection, item));
+      const finishedProductId = productIds.get(key);
       const vatRate = (invoice.vat_rate_percent ?? 0) as OneOffVatRate;
       const sourceVat = calculateOneOffVat([{ quantity: item.quantity, unitPrice: item.unit_price }], vatRate).vatAmount;
       return {
@@ -364,8 +383,8 @@ export function getCreditNoteDraft(connection: SqliteDatabase, invoiceIdsInput?:
         finishedProductId,
       };
     });
-    return { ...invoice, ...financials, items };
-  }).filter((invoice) => invoice.creditedAmount < invoice.grossAmount - EPSILON);
+    return { ...invoice, ...amounts.get(invoice.id)!, items };
+  });
 }
 
 function releaseAppliedCredit(connection: SqliteDatabase, invoiceId: number, amount: number, reason: string) {

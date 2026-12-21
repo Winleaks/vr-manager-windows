@@ -304,3 +304,28 @@ test('test invoice cascade deletion rolls back every financial and stock change 
     assert.equal((connection.prepare('SELECT next_credit_note_number FROM billing_issuers WHERE id = ?').get(issuerId) as any).next_credit_note_number, 8);
   } finally { connection.close(); }
 });
+
+test('credit drafts and publication batch reads across 500 invoices and preserve current amounts', async t => {
+  const { installBillingPublication, prepareBillingDelivery } = await import('./billingPublication.ts');
+  const { connection: db, invoice, store1, companyId } = fixture();
+  t.after(() => db.close());
+  installBillingPublication(db);
+  db.prepare("UPDATE companies SET supabase_company_id='11111111-1111-4111-8111-111111111111' WHERE id=?").run(companyId);
+  db.prepare("UPDATE stores SET supabase_store_id='22222222-2222-4222-8222-222222222222' WHERE id=?").run(store1);
+  const ids = db.transaction(() => Array.from({length: 501}, (_, i) => invoice(store1, 'INV-' + (i + 1))))();
+  const last = ids[500];
+  const prepare = t.mock.method(db, 'prepare');
+  const draft = getCreditNoteDraft(db);
+  assert.ok(prepare.mock.callCount() < 20);
+  assert.equal(draft.length, 501);
+  assert.equal(draft[500].items[0].id, last.itemId);
+  assert.deepEqual(getCreditNoteDraft(db, [last.invoiceId]), [draft[500]]);
+  db.prepare('UPDATE invoices SET paid_amount=5 WHERE id=?').run(last.invoiceId);
+  assert.equal(getCreditNoteDraft(db, [last.invoiceId])[0].outstanding, 15);
+  prepare.mock.resetCalls();
+  const payload = prepareBillingDelivery(db, companyId);
+  assert.ok(prepare.mock.callCount() < 35);
+  assert.equal(payload.invoices.length, 501);
+  assert.equal(payload.invoices[500].outstanding, 1500);
+  assert.deepEqual(prepareBillingDelivery(db, companyId), payload);
+});

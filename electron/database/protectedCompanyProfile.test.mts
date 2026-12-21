@@ -184,3 +184,23 @@ test('protected reads replay stock once per loaded vault, retry failures and enf
   service.setSession({ webContentsId: 1, vault: session.vault });
   assert.equal(attempts, 4);
 });
+
+test('protected lists and draft preserve current credit, historical stores and issuer isolation', async () => {
+  const { protectedCreditDraft, invoiceListRows, viewerCompanies } = await import('../protectedRegistry/companyProfile.ts');
+  const vault = createEmptyProtectedVault();
+  const invoice = { id: 'a', companyId: 2, companyKey: 'vrbaker:a', companyName: 'A', issuerCode: 'vatra',
+    invoiceDate: '2026-01-01', totalAmount: 20, paidAmount: 2, creditedAmount: 3, storeId: 9,
+    storeName: 'First', companySnapshot: {}, storeSnapshot: {}, items: [{ id: 'line' }] };
+  vault.invoices.push(invoice as any, { ...invoice, id: 'b', companyKey: 'vrbaker:b', storeName: 'B' } as any,
+    { ...invoice, id: 'c', storeName: 'Latest', status: 'cancelled' } as any);
+  const item = { sourceInvoiceItemId: 'line', quantity: 1, totalPrice: 1.5 };
+  vault.creditNotes.push({ status: 'issued', items: [item, item] } as any, { status: 'cancelled', items: [item] } as any);
+  vault.creditApplications.push({ invoiceId: 'a', amount: 4 } as any, { invoiceId: 'a', amount: 5, reversedAt: 'date' } as any);
+  const before = structuredClone(vault);
+  const rows = protectedCreditDraft(vault, 1, 'vrbaker:a');
+  assert.deepEqual(rows.map(row => [row.id, row.companyId, row.outstanding, row.creditApplied]), [['a', 1, 11, 4]]);
+  assert.deepEqual(rows[0].items, [{ id: 'line', creditedQuantity: 2, creditedValue: 3 }]);
+  assert.deepEqual(viewerCompanies(vault).map(row => row.stores[0].name), ['Latest', 'B']);
+  assert.ok(invoiceListRows(vault).every(row => !('items' in row) && !('companySnapshot' in row)));
+  assert.deepEqual(vault, before);
+});

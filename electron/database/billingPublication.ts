@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
-import { readInvoicePaymentTerms } from './invoicePaymentTerms.ts';
-import {getInvoiceFinancials} from "./creditNotes.ts";
+import { readInvoiceTermsBatch } from './invoicePaymentTerms.ts';
+import {getInvoiceFinancialsBatch} from "./creditNotes.ts";
 import { randomUUID } from "node:crypto";
 
 // Triggers participate in the caller's transaction, including rollback and deletes.
@@ -90,15 +90,13 @@ export function prepareBillingDelivery(
   companyId: number,
 ) {
   return db.transaction(() => {
-    const presence = db.prepare('SELECT * FROM companies WHERE id=?').get(companyId) as {vrbaker_missing?:number}|undefined;
-    if (presence?.vrbaker_missing) throw new Error('Compania nu mai apare în VR Baker; istoricul local este păstrat.');
+    const company = db.prepare('SELECT * FROM companies WHERE id=?').get(companyId) as
+      { vrbaker_missing?: number; supabase_company_id: string; credit_balance?: number } | undefined;
+    if (company?.vrbaker_missing) throw new Error('Compania nu mai apare în VR Baker; istoricul local este păstrat.');
     const existing = db.prepare(
       "SELECT payload FROM billing_publication_delivery WHERE company_id=?",
     ).get(companyId) as { payload: string } | undefined;
     if (existing) return JSON.parse(existing.payload);
-    const company = db.prepare("SELECT * FROM companies WHERE id=?").get(
-      companyId,
-    ) as any;
     if (!company || !uuid.test(company.supabase_company_id || "")) {
       throw new Error("Compania nu are o asociere VR Baker validă.");
     }
@@ -111,9 +109,12 @@ export function prepareBillingDelivery(
       );
     }
     const rows = db.prepare(
-      `SELECT i.*, s.supabase_store_id, s.name AS store_name FROM invoices i JOIN stores s ON s.id=i.store_id WHERE s.company_id=? ORDER BY i.id`,
+      `SELECT i.id,i.invoice_number,i.invoice_date,i.total_amount,i.paid_amount,i.status,i.drive_file_id,s.supabase_store_id FROM invoices i JOIN stores s ON s.id=i.store_id WHERE s.company_id=? ORDER BY i.id`,
     ).all(companyId) as any[];
     const hasFinancials=Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE name='credit_note_invoice_links'").get());
+    const ids = rows.map(row => row.id);
+    const amounts = hasFinancials ? getInvoiceFinancialsBatch(db, ids) : null;
+    const terms = readInvoiceTermsBatch(db, ids);
     const invoices = rows.map((i) => {
       if (!uuid.test(i.supabase_store_id || "")) {
         throw new Error(
@@ -125,14 +126,15 @@ export function prepareBillingDelivery(
       if (paid > total) {
         throw new Error("Factura are o sumă achitată peste total.");
       }
-      const financial=hasFinancials?getInvoiceFinancials(db,i.id):null;
+      const financial = amounts?.get(i.id);
+      if (amounts && !financial) throw Error('Factura nu există.');
       const cancelled=i.status==='cancelled';
       return {
         id: String(i.id),
         store_id: i.supabase_store_id,
         number: i.invoice_number,
         date: i.invoice_date,
-        ...readInvoicePaymentTerms(db,i.id,i.invoice_date),
+        ...terms(i),
         total,
         paid,
         credited:financial?moneyInPence(financial.creditedAmount):0,
