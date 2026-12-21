@@ -3,19 +3,32 @@ import {getDeviceRole} from '../device/deviceRole';
 import {createVrBakerClient} from './vrBakerIntegration';
 import type {PastryReport,OfficeSnapshot} from '../../src/shared/pastryDaily';
 
-async function loadPastryReport(day:string):Promise<OfficeSnapshot>{
- const connection=db,writer=getDeviceRole()==='writer';
+async function loadPastryReport(day:string,connection:typeof db,writer:boolean):Promise<OfficeSnapshot>{
  if(day&&!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('Dată invalidă.');
  if(writer){
   let syncIssue='';
   try{await flushPastrySales()}catch{syncIssue='O mișcare de stoc așteaptă sincronizarea. Verifică soldul și conexiunea.'}
-  if(connection!==db||!connection.open||getDeviceRole()!=='writer')throw Error('Calculatorul sau baza s-a schimbat.');
+  const assertCurrent=()=>{
+   if(connection!==db||!connection.open||getDeviceRole()!=='writer')throw Error('Calculatorul sau baza s-a schimbat.');
+  };
+  assertCurrent();
+  // The single sender acknowledges events in seq order. A movement may have
+  // left the pending queue while an older report was travelling back.
+  const lastSent=connection.prepare('SELECT seq FROM pastry_cash_events WHERE sent=1 ORDER BY seq DESC LIMIT 1').pluck();
   let report:PastryReport|undefined;
-  try{report=await createVrBakerClient().request<PastryReport>('pastry.report',day?{day}:{})}
-  catch(error){
-   if(!connection.prepare('SELECT 1 FROM pastry_daily_cache WHERE day=? OR ?=\'\' LIMIT 1').get(day,day))throw error;
+  for(let attempt=0;attempt<2;attempt++){
+   const before=lastSent.get();
+   try{report=await createVrBakerClient().request<PastryReport>('pastry.report',day?{day}:{})}
+   catch(error){
+    assertCurrent();
+    if(!connection.prepare("SELECT 1 FROM pastry_daily_cache WHERE day=? OR ?='' LIMIT 1").get(day,day))throw error;
+    report=undefined;
+    break;
+   }
+   assertCurrent();
+   if(before===lastSent.get())break;
+   if(attempt===1)throw Error('Stocul s-a schimbat în timpul sincronizării. Raportul se va actualiza automat.');
   }
-  if(connection!==db||!connection.open||getDeviceRole()!=='writer')throw Error('Calculatorul sau baza s-a schimbat.');
   if(report){
    const snapshot=report,updated=new Date().toISOString();
    connection.transaction(()=>{
@@ -76,7 +89,11 @@ async function loadPastryReport(day:string):Promise<OfficeSnapshot>{
 
 let queue:Promise<unknown>=Promise.resolve();
 export function readPastryReport(day:string){
- const next=queue.then(()=>loadPastryReport(day));
+ const connection=db,role=getDeviceRole();
+ const next=queue.then(()=>{
+  if(connection!==db||!connection.open||role!==getDeviceRole())throw Error('Calculatorul sau baza s-a schimbat.');
+  return loadPastryReport(day,connection,role==='writer');
+ });
  queue=next.catch(()=>{});
  return next;
 }

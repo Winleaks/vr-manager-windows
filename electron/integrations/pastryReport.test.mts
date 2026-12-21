@@ -61,7 +61,9 @@ test('repeated pastry reports preserve pending cash, aliases, stock and offline 
   mocks['./vrBakerIntegration'].createVrBakerClient=()=>({request:async(action:string)=>{
     actions.push(action);role='viewer';
   }});
-  await assert.rejects(read(),/schimbat/);
+  // Both calls originate on Writer. The queued read may not silently
+  // switch to a Viewer replica when the first upload loses its role.
+  await Promise.all([assert.rejects(read(),/schimbat/),assert.rejects(read(),/schimbat/)]);
   assert.deepEqual(actions,['pastry.post']);
   assert.equal(db.prepare('SELECT sent FROM pastry_cash_events').pluck().get(),0);
   const calls=requests;
@@ -69,5 +71,59 @@ test('repeated pastry reports preserve pending cash, aliases, stock and offline 
   assert.equal(requests,calls);
   assert.deepEqual(actions,['pastry.post']);
   assert.ok(count<15 && writes===1);
+ } finally {db.close();}
+});
+
+test('a delayed report cannot undo an invoice movement already acknowledged while fetching',async()=>{
+ const db=new Database(':memory:');
+ try {
+  db.exec(initialSchema);
+  db.exec(`INSERT INTO finished_products(name,external_product_id,current_stock) VALUES('Bread','bread',10),('Cake','cake',3);
+    INSERT INTO pastry_managed_products VALUES('bread'),('cake')`);
+  const api:any={};
+  let fetches=0,posts=0;
+  const client={request:async(action:string)=>{
+    if(action==='pastry.post'){posts++;return;}
+    const shelf=fetches++===0 ? 10 : 8;
+    if(fetches===1){
+      const {queueInvoiceDelta}=await import('../database/pastryInvoiceStock.ts');
+      queueInvoiceDelta(db,'bread',2,'invoice-1');
+      await api.flushPastrySales();
+    }
+    return {day:'2026-10-12',activeDay:'2026-10-12',products:[
+      {id:'bread',stockUnit:'buc',shelf},{id:'cake',stockUnit:'buc',shelf:5}]};
+  }};
+  const mocks:any={'../database/db':{db},'../device/deviceRole':{getDeviceRole:()=>'writer'},
+    './vrBakerIntegration':{createVrBakerClient:()=>client}};
+  const source=readFileSync(new URL('./pastryReport.ts',import.meta.url),'utf8');
+  runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
+    {exports:api,require:(name:string)=>mocks[name]});
+  const stock=()=>db.prepare('SELECT current_stock FROM finished_products ORDER BY id').pluck().all();
+  await api.readPastryReport('');
+  assert.equal(db.prepare('SELECT sent FROM pastry_cash_events').pluck().get(),1);
+  assert.equal(fetches,2);
+  assert.deepEqual(stock(),[8,5]);
+  assert.equal(db.prepare("SELECT json_extract(payload,'$.products[0].shelf') FROM pastry_daily_cache").pluck().get(),8);
+  await api.readPastryReport('');
+  assert.deepEqual(stock(),[8,5]);
+  assert.equal(posts,1);
+  // A continuously moving shelf must not cause an infinite fetch loop or a stale cache write.
+  const {queueInvoiceDelta}=await import('../database/pastryInvoiceStock.ts');
+  const cached=db.prepare('SELECT payload FROM pastry_daily_cache').pluck().get();
+  let overlaps=0;
+  mocks['./vrBakerIntegration'].createVrBakerClient=()=>({request:async(action:string)=>{
+    if(action==='pastry.post'){posts++;return;}
+    overlaps++;
+    if(overlaps>2)throw Error('unbounded retry');
+    queueInvoiceDelta(db,'bread',1,'movement-'+overlaps);
+    await api.flushPastrySales();
+    return {day:'2026-10-12',products:[{id:'bread',stockUnit:'buc',shelf:20}]};
+  }});
+  await assert.rejects(api.readPastryReport(''),/Stocul s-a schimbat/);
+  assert.equal(overlaps,2);
+  assert.equal(posts,3);
+  assert.deepEqual(stock(),[6,5]);
+  assert.equal(db.prepare('SELECT payload FROM pastry_daily_cache').pluck().get(),cached);
+  assert.equal(db.pragma('integrity_check',{simple:true}),'ok');
  } finally {db.close();}
 });
