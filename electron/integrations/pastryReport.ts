@@ -1,7 +1,31 @@
 import {db} from '../database/db';
 import {getDeviceRole} from '../device/deviceRole';
 import {createVrBakerClient} from './vrBakerIntegration';
-import type {PastryReport,OfficeSnapshot} from '../../src/shared/pastryDaily';
+import type {PastryReport,OfficeSnapshot,StockEntry,EditRequest} from '../../src/shared/pastryDaily';
+
+// Manual stock and production corrections go directly to the platform, so
+// they do not advance the SQLite event sequence used by sales and invoices.
+let manualRevision=0;
+const submitting=new Map<string,{connection:typeof db;body:string;done:Promise<void>}>();
+export function submitPastryChange(action:'pastry.post'|'pastry.edit',entry:StockEntry|EditRequest):Promise<void>{
+ const connection=db;
+ if(!connection.open||getDeviceRole()!=='writer')throw Error('Doar Writer poate modifica stocul.');
+ const key=entry?.request;
+ if(typeof key!=='string'||!key.trim())throw Error('Identificatorul operațiunii lipsește.');
+ const body=JSON.stringify([action,entry]);
+ const existing=submitting.get(key);
+ if(existing){
+  if(existing.connection!==connection||existing.body!==body)throw Error('Operație incompatibilă.');
+  return existing.done;
+ }
+ const done=createVrBakerClient().request(action,{...entry},key).then(()=>{}).finally(()=>{
+  // Even a lost acknowledgement may have committed on the server.
+  manualRevision++;
+  submitting.delete(key);
+ });
+ submitting.set(key,{connection,body,done});
+ return done;
+}
 
 async function loadPastryReport(day:string,connection:typeof db,writer:boolean):Promise<OfficeSnapshot>{
  if(day&&!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('Dată invalidă.');
@@ -17,7 +41,7 @@ async function loadPastryReport(day:string,connection:typeof db,writer:boolean):
   const lastSent=connection.prepare('SELECT seq FROM pastry_cash_events WHERE sent=1 ORDER BY seq DESC LIMIT 1').pluck();
   let report:PastryReport|undefined;
   for(let attempt=0;attempt<2;attempt++){
-   const before=lastSent.get();
+   const before=lastSent.get(),manualBefore=manualRevision;
    try{report=await createVrBakerClient().request<PastryReport>('pastry.report',day?{day}:{})}
    catch(error){
     assertCurrent();
@@ -26,7 +50,7 @@ async function loadPastryReport(day:string,connection:typeof db,writer:boolean):
     break;
    }
    assertCurrent();
-   if(before===lastSent.get())break;
+   if(before===lastSent.get()&&manualBefore===manualRevision)break;
    if(attempt===1)throw Error('Stocul s-a schimbat în timpul sincronizării. Raportul se va actualiza automat.');
   }
   if(report){
@@ -98,18 +122,27 @@ export function readPastryReport(day:string){
  return next;
 }
 
-let flushing:Promise<void>|undefined;
+let flushing:{connection:typeof db;done:Promise<void>}|undefined;
 export function flushPastrySales():Promise<void>{
- if(flushing)return flushing;
  const connection=db;
- flushing=(async()=>{
-  while(getDeviceRole()==='writer'&&db===connection){
-   const row=connection.prepare('SELECT request,kind,product,qty,ref FROM pastry_cash_events WHERE sent=0 ORDER BY seq LIMIT 1').get() as {request:string;kind:string;product:string;qty:number;ref:string|null}|undefined;
-   if(!row)return;
-   await createVrBakerClient().request('pastry.post',row,row.request);
-   if(connection!==db||!connection.open||getDeviceRole()!=='writer')return;
-   connection.prepare('UPDATE pastry_cash_events SET sent=1 WHERE request=?').run(row.request);
-  }
- })().finally(()=>{flushing=undefined});
- return flushing;
+ if(flushing){
+  if(flushing.connection===connection)return flushing.done;
+  const resume=()=>{if(connection===db)return flushPastrySales();};
+  return flushing.done.then(resume,resume);
+ }
+ // Register the worker before its first read, and release it in the same
+ // turn as the final empty read. No caller can join an already finished run.
+ const done=Promise.resolve().then(async()=>{
+  try{
+   while(connection===db&&connection.open&&getDeviceRole()==='writer'){
+    const row=connection.prepare('SELECT request,kind,product,qty,ref FROM pastry_cash_events WHERE sent=0 ORDER BY seq LIMIT 1').get() as {request:string;kind:string;product:string;qty:number;ref:string|null}|undefined;
+    if(!row)return;
+    await createVrBakerClient().request('pastry.post',row,row.request);
+    if(connection!==db||!connection.open||getDeviceRole()!=='writer')return;
+    connection.prepare('UPDATE pastry_cash_events SET sent=1 WHERE request=?').run(row.request);
+   }
+  }finally{flushing=undefined;}
+ });
+ flushing={connection,done};
+ return done;
 }

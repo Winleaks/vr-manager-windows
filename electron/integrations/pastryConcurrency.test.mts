@@ -1,0 +1,194 @@
+import { pastryAttempt } from '../../src/shared/pastryAttempt.ts';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
+import Database from 'better-sqlite3';
+import { initialSchema } from '../database/schema.ts';
+import { queueInvoiceDelta } from '../database/pastryInvoiceStock.ts';
+import { addCashTransaction, deleteCashTransaction } from '../database/repositories/inventoryTransactions.ts';
+
+const code=ts.transpileModule(readFileSync(new URL('./pastryReport.ts',import.meta.url),'utf8'),
+ {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+function worker(db:Database.Database, request:(action:string,body:any,key?:string)=>Promise<unknown>){
+ const mocks:any={'../database/db':{db},'../device/deviceRole':{getDeviceRole:()=>'writer'},
+   './vrBakerIntegration':{createVrBakerClient:()=>({request})}};
+ const api:any={};
+ runInNewContext(code,{exports:api,require:(key:string)=>mocks[key]});
+ return api;
+}
+function setup(db:Database.Database){
+ db.pragma('foreign_keys=ON');
+ db.exec(initialSchema);
+ db.exec(`INSERT INTO finished_products(id,name,current_stock,external_product_id) VALUES(1,'Pateu',1000,'bun');
+ INSERT INTO pastry_managed_products VALUES('bun');
+ INSERT INTO cash_days(id,date,opening_balance) VALUES(1,'2026-10-12',0)`);
+}
+const stock=(db:Database.Database)=>db.prepare('SELECT current_stock FROM finished_products WHERE id=1').pluck().get();
+const report=(shelf:number)=>({day:'2026-10-12',activeDay:'2026-10-12',products:[{id:'bun',stockUnit:'buc',shelf}]});
+
+test('an empty flush followed by a sale in the same turn does not strand it',async()=>{
+ const db=new Database(':memory:');
+ try{
+  setup(db);
+  const api=worker(db,async()=>({ok:true}));
+  const empty=api.flushPastrySales();
+  queueInvoiceDelta(db,'bun',1,'sale');
+  await Promise.all([empty,api.flushPastrySales()]);
+  assert.equal(db.prepare('SELECT sent FROM pastry_cash_events').pluck().get(),1);
+ }finally{db.close();}
+});
+
+test('concurrent invoices, sales and cancellations survive a lost ACK, database reopen and simultaneous retries',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'hub-pastry-'));
+ const path=join(dir,'test.db');
+ let db=new Database(path);
+ try{
+  setup(db);
+  db.pragma('journal_mode=WAL');
+  let remote=1000,active=0,peak=0,attempts=0;
+  const applied=new Map<string,string>();
+  const send=async(action:string,row:any,key?:string)=>{
+   if(action==='pastry.report')return report(remote);
+   assert.equal(action,'pastry.post');
+   assert.ok(key && key===row.request);
+   active++;peak=Math.max(peak,active);
+   try{
+    await new Promise(resolve=>setImmediate(resolve));
+    attempts++;
+    if(applied.has(key))assert.equal(applied.get(key),JSON.stringify(row));
+    else {
+     if(row.kind==='cash_return')assert.ok(applied.has(row.ref));
+     remote+=row.kind.endsWith('return')?row.qty:-row.qty;
+     applied.set(key,JSON.stringify(row));
+    }
+    if(attempts===5)throw Error('lost ACK');
+    return {ok:true};
+   }finally{active--;}
+  };
+  let api=worker(db,send);
+  const jobs:Promise<void>[]=[];
+  for(let i=0;i<40;i++){
+   queueInvoiceDelta(db,'bun',3,'invoice-'+i);
+   queueInvoiceDelta(db,'bun',3,'invoice-'+i);
+   const id=addCashTransaction(db,{cash_day_id:1,type:'IN',category:'direct_sale',amount:4,
+     items:[{finished_product_id:1,quantity:2,unit_price:2}]});
+   jobs.push(api.flushPastrySales());
+   if(i%2===0)deleteCashTransaction(db,id);
+   if(i%4===0)queueInvoiceDelta(db,'bun',-3,'cancel-'+i);
+  }
+  const failed=await Promise.allSettled(jobs);
+  assert.ok(failed.every(x=>x.status==='rejected'));
+  assert.equal(stock(db),870);
+  assert.equal(db.prepare('SELECT count(*) FROM pastry_cash_events WHERE sent=1').pluck().get(),4);
+  db.close();
+  db=new Database(path);
+  api=worker(db,send);
+  await Promise.all([...Array.from({length:40},()=>api.flushPastrySales()),api.readPastryReport('')]);
+  assert.equal(applied.size,110);
+  assert.equal(attempts,111);
+  assert.equal(peak,1);
+  assert.equal(remote,870);
+  assert.equal(stock(db),870);
+  assert.equal(db.prepare('SELECT count(*) FROM pastry_cash_events WHERE sent=0').pluck().get(),0);
+  assert.equal(db.pragma('integrity_check',{simple:true}),'ok');
+  assert.deepEqual(db.pragma('foreign_key_check'),[]);
+ }finally{if(db.open)db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('manual changes invalidate overlapping reports and identical concurrent requests share one post',async()=>{
+ const db=new Database(':memory:');
+ try{
+  setup(db);
+  for(const action of ['pastry.post','pastry.edit']){
+   let reports=0,posts=0;
+   const api=worker(db,async(name,body,key)=>{
+    if(name==='pastry.report'){
+     reports++;
+     if(reports===1){
+      const entry={request:'manual-1',qty:4,product:'bun'};
+      const first=api.submitPastryChange(action,entry);
+      const second=api.submitPastryChange(action,{...entry});
+      assert.throws(()=>api.submitPastryChange(action,{...entry,qty:5}),/incompatibilă/);
+      await Promise.all([first,second]);
+      return report(1000);
+     }
+     return report(996);
+    }
+    assert.equal(name,action);
+    assert.equal(body.request,key);
+    posts++;
+    return {ok:true};
+   });
+   const snapshot=await api.readPastryReport('');
+   assert.equal(snapshot.report.products[0].shelf,996);
+   assert.equal(stock(db),996);
+   assert.equal(posts,1);
+   assert.equal(reports,2);
+  }
+ }finally{db.close();}
+});
+
+test('A, B, retry A keeps distinct request IDs and late completions cannot clear newer requests',()=>{
+ const cache=new Map<string,string>();
+ const storage={getItem:(key:string)=>cache.get(key)??null,setItem:(key:string,value:string)=>{cache.set(key,value);},removeItem:(key:string)=>{cache.delete(key);}};
+ for(const scope of ['pastry.office.pending','pastry.edit.pending'] as const){
+  const start=(name:string)=>pastryAttempt(scope,name,request=>({request,version:'new'}),storage);
+  cache.set(scope,JSON.stringify(scope==='pastry.office.pending'?{signature:'A',request:'previous'}:
+    {signature:'A',entry:{request:'previous',version:'original'}}));
+  const b=start('B');
+  const a=start('A');
+  assert.equal(a.entry.request,'previous');
+  if(scope==='pastry.edit.pending')assert.equal(a.entry.version,'original');
+  b.confirm();
+  const retry=start('A');
+  assert.deepEqual(retry.entry,a.entry);
+  retry.confirm();
+  const newer=start('A');
+  assert.notEqual(newer.entry.request,a.entry.request);
+  a.confirm();
+  assert.deepEqual(start('A').entry,newer.entry);
+  newer.confirm();
+  assert.equal(cache.size,0);
+ }
+});
+
+test('movements committed during a slow upload are sent in order and rolled-back entries are never sent',async()=>{
+ const db=new Database(':memory:');
+ try{
+  setup(db);
+  const first=Promise.withResolvers<void>();
+  const release=Promise.withResolvers<void>();
+  const sent:string[]=[];
+  const api=worker(db,async(action,row,key)=>{
+   if(action==='pastry.report')return report(961);
+   sent.push(key!);
+   if(sent.length===1){first.resolve();await release.promise;}
+   assert.equal(key,row.request);
+   return {ok:true};
+  });
+  queueInvoiceDelta(db,'bun',9,'initial');
+  const running=api.flushPastrySales();
+  await first.promise;
+  assert.throws(()=>db.transaction(()=>{
+   queueInvoiceDelta(db,'bun',10,'rolled-back');
+   throw Error('rollback');
+  })(),/rollback/);
+  const jobs=[running,api.readPastryReport('')];
+  for(let n=0;n<30;n++){
+   db.transaction(()=>queueInvoiceDelta(db,'bun',1,'sale-'+n))();
+   jobs.push(api.flushPastrySales());
+  }
+  assert.deepEqual(sent,['initial']);
+  assert.equal(stock(db),961);
+  release.resolve();
+  await Promise.all(jobs);
+  assert.deepEqual(sent,['initial',...Array.from({length:30},(_,i)=>'sale-'+i)]);
+  assert.equal(stock(db),961);
+  assert.equal(db.prepare('SELECT count(*) FROM pastry_cash_events WHERE sent=1').pluck().get(),31);
+  assert.equal(db.pragma('integrity_check',{simple:true}),'ok');
+ }finally{db.close();}
+});

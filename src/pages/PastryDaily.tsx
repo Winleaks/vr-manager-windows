@@ -1,3 +1,4 @@
+import {pastryAttempt} from '../shared/pastryAttempt';
 import {NumericInput} from '../components/NumericInput';
 import {useRef,useState} from 'react';
 import {api} from '../shared/api';
@@ -6,19 +7,22 @@ const kinds:Record<string,string>={goods_return:'Retur fizic fără document',or
 export function PastryDaily({data, error, read}: {data:OfficeSnapshot; error:string; read:()=>Promise<void>}) {
  const [notice,setNotice]=useState('');
  const [selected,setSelected]=useState(''),[kind,setKind]=useState('waste'),[qty,setQty]=useState(''),[note,setNote]=useState(''),[busy,setBusy]=useState(false);
- const last=useRef<{signature:string;request:string}|null>(null);
+ const posting=useRef(false);
  const report=data.report, product=report.products.find(p=>p.id===selected);
  const physical=product && (report.physical?.[product.id]??product.shelf);
  const editable=data?.writer&&data.online&&report?.activeDay===report?.day&&!busy&&!error;
  async function post(entry:Omit<StockEntry,'request'|'day'>){
-  if(!editable||!report)return;
-  const body={...entry,day:report.day},signature=JSON.stringify(body);
-  let pending=last.current;
-  try{pending=JSON.parse(sessionStorage.getItem('pastry.office.pending')||'null')??pending}catch{/* storage unavailable */}
-  const request=pending?.signature===signature?pending.request:crypto.randomUUID();
-  last.current={signature,request};sessionStorage.setItem('pastry.office.pending',JSON.stringify(last.current));setBusy(true);setNotice('');
-  try{await api.productions.pastryPost({...body,request});last.current=null;sessionStorage.removeItem('pastry.office.pending');setQty('');setNote('');setNotice('Înregistrat.');await read()}
-  catch(e){setNotice(e instanceof Error?e.message:'Operația nu a fost confirmată.')}finally{setBusy(false)}
+  if(!editable||!report||posting.current)return;
+  const body={...entry,day:report.day};
+  posting.current=true;setBusy(true);setNotice('');
+  try{
+   const attempt=pastryAttempt('pastry.office.pending',JSON.stringify(body),request=>({...body,request}));
+   await api.productions.pastryPost(attempt.entry);
+   attempt.confirm();
+   setQty('');setNote('');setNotice('Înregistrat.');
+   await read();
+  }catch(e){setNotice(e instanceof Error?e.message:'Operația nu a fost confirmată.')}
+  finally{posting.current=false;setBusy(false)}
  }
  const activeProducts=report.products.filter(p=>p.active!==false);
  const unit=(id:string)=>productionUnit(report.products.find(p=>p.id===id)?.stockUnit);
@@ -31,12 +35,12 @@ export function PastryDaily({data, error, read}: {data:OfficeSnapshot; error:str
  {report.journal.map(e=><p key={e.id}>{name(e.product)} · {kinds[e.kind]} · {e.qty} {unit(e.product)} · variație {e.delta} · {e.actor} · {new Date(e.at).toLocaleString('ro-RO')}{e.note&&' · '+e.note}</p>)}
  {report.pending.map(e=><div key={e.id}>Rebut în așteptare · {name(e.product)} · {e.qty} {unit(e.product)} {['accept','restore'].map(k=><button key={k} className="p-2 underline" disabled={!editable} onClick={()=>void post({product:e.product,ref:e.id,kind:k,qty:e.qty})}>{k==='accept'?'Confirmă rebut':'Respinge și repune'}</button>)}</div>)}
  {data?.writer&&report.activeDay===report.day&&<form className="my-3 flex flex-wrap items-end gap-3" onSubmit={e=>{e.preventDefault();if(product)void post({product:product.id,kind:product.shelf==null?'open':kind,qty:Number(qty),expected:kind==='recount'?physical??undefined:undefined,note:note.trim()||undefined})}}>
- <label>Produs<select required value={selected} onChange={e=>{setSelected(e.target.value);setQty('')}}><option value="">Alege produsul</option>{activeProducts.map(p=><option key={p.id} value={p.id}>{pastryName(p)}</option>)}</select></label>
+ <label>Produs<select disabled={busy} required value={selected} onChange={e=>{setSelected(e.target.value);setQty('')}}><option value="">Alege produsul</option>{activeProducts.map(p=><option key={p.id} value={p.id}>{pastryName(p)}</option>)}</select></label>
  {product&&report.provisional?.includes(product.id)&&<p>Sold provizoriu. Confirmă inventarul prin corecție de inventar fizic.</p>}
  {product&&(product.localStock==null&&product.shelf==null?<p>Verifică asocierea din catalog și unitatea de producție înainte de inventar.</p>:<>
- {product.shelf==null?<p>Sold în VR Management: {product.localStock}. Introdu cantitatea numărată pe raft.</p>:<label>Motiv<select value={kind} onChange={e=>setKind(e.target.value)}>{['waste','sale','employee','goods_return','other','recount'].map(k=><option key={k} value={k}>{kinds[k]}</option>)}</select></label>}
- <label>Cantitate ({product.stockUnit})<NumericInput integer className="border w-24" required min={product.shelf==null||kind==='recount'?0:1} max={['recount','goods_return'].includes(kind)?2147483647:physical??2147483647} value={qty} onValueChange={setQty}/></label>
- <label>Observație<input className="border" required={['other','recount','goods_return'].includes(kind)&&product.shelf!=null} value={note} onChange={e=>setNote(e.target.value)}/></label>
+ {product.shelf==null?<p>Sold în VR Management: {product.localStock}. Introdu cantitatea numărată pe raft.</p>:<label>Motiv<select disabled={busy} value={kind} onChange={e=>setKind(e.target.value)}>{['waste','sale','employee','goods_return','other','recount'].map(k=><option key={k} value={k}>{kinds[k]}</option>)}</select></label>}
+ <label>Cantitate ({product.stockUnit})<NumericInput disabled={busy} integer className="border w-24" required min={product.shelf==null||kind==='recount'?0:1} max={['recount','goods_return'].includes(kind)?2147483647:physical??2147483647} value={qty} onValueChange={setQty}/></label>
+ <label>Observație<input disabled={busy} className="border" required={['other','recount','goods_return'].includes(kind)&&product.shelf!=null} value={note} onChange={e=>setNote(e.target.value)}/></label>
  <button className="p-2 bg-blue-700 text-white rounded" disabled={!editable}>{product.shelf==null?'Confirmă inventarul fizic':kind==='recount'?'Confirmă soldul numărat':'Înregistrează ieșirea'}</button></>)}</form>}
  <p role="status">{notice}</p></details>;
 }

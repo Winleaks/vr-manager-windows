@@ -1,7 +1,8 @@
+import {pastryAttempt} from '../shared/pastryAttempt';
 import {NumericInput} from '../components/NumericInput';
 import {useEffect,useRef,useState} from 'react';
 import {api} from '../shared/api';
-import {pastryName,productionUnit,shiftDate,type PastryReport} from '../shared/pastryDaily';
+import {pastryName,productionUnit,shiftDate,type EditRequest,type PastryReport} from '../shared/pastryDaily';
 
 export function PastryEdit({initial,product,manual,close,refresh}:{initial:PastryReport;product:string;manual:number;close:()=>void;refresh:()=>Promise<void>}) {
   const [source,setSource]=useState(initial);
@@ -14,6 +15,7 @@ export function PastryEdit({initial,product,manual,close,refresh}:{initial:Pastr
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [reload,setReload]=useState(0);
+  const submitting=useRef(false);
   const dialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{dialog.current?.showModal()},[]);
   useEffect(()=>{
@@ -30,30 +32,31 @@ export function PastryEdit({initial,product,manual,close,refresh}:{initial:Pastr
   const fromId=product, from=source.states?.[fromId], to=target?.states?.[id];
   const moved=product!==id || initial.day!==target?.day;
   async function save(){
-    if(!target||!from||!to||busy||!reason.trim())return;
+    if(!target||!from||!to||busy||submitting.current||!reason.trim())return;
     if(source.products.find(p=>p.id===product)?.stockUnit!==target.products.find(p=>p.id===id)?.stockUnit){setError('Alege un produs cu aceeași unitate de producție.');return}
     const body={action,day:source.day,product:fromId,toDay:target.day,toProduct:id,
       qty:action==='cancel'?0:Number(qty),reason:reason.trim(),version:from.version,targetVersion:to.version};
     const signature=JSON.stringify([action,source.day,fromId,target.day,id,body.qty,body.reason]);
-    const key='pastry.edit.pending';
-    let previous;
-    try{previous=JSON.parse(sessionStorage.getItem(key)||'null')}catch{/* no valid attempt */}
-    const entry=previous?.signature===signature?previous.entry:{...body,request:crypto.randomUUID()};
-    sessionStorage.setItem(key,JSON.stringify({signature,entry}));
+    let attempt;
+    try{
+      attempt=pastryAttempt<EditRequest>('pastry.edit.pending',signature,request=>({...body,request}));
+    }catch{setError('Nu s-a putut păstra identificatorul operațiunii. Verifică stocarea locală.');return;}
+    const {entry,confirm:clearAttempt}=attempt;
+    submitting.current=true;
     setBusy(true);setError('');
     try{
       await api.productions.pastryEdit(entry);
-      sessionStorage.removeItem(key);await refresh();close();
+      clearAttempt();await refresh();close();
     }catch(e){
       setError(e instanceof Error?e.message:'Operația nu a fost confirmată.');
       try{const result=await api.productions.pastryReport(initial.day);
         if(result.online){
-          if(result.report.edits?.some(edit=>edit.id===entry.request)){sessionStorage.removeItem(key);await refresh();close();return}
-          if(e instanceof Error && e.message.includes('reconfirmă')) sessionStorage.removeItem(key);
+          if(result.report.edits?.some(edit=>edit.id===entry.request)){clearAttempt();await refresh();close();return}
+          if(e instanceof Error && e.message.includes('reconfirmă')) clearAttempt();
           setSource(result.report);setReload(n=>n+1);
         }
       }catch{/* Retain the exact request for a safe retry. */}
-    }finally{setBusy(false)}
+    }finally{submitting.current=false;setBusy(false)}
   }
   const field='w-full rounded-lg border border-slate-300 p-2';
   return <dialog ref={dialog} onCancel={e=>{e.preventDefault();if(!busy)close()}} className="fixed inset-0 m-auto w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl backdrop:bg-slate-900/50">
