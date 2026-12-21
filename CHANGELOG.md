@@ -1,3 +1,10 @@
+### VR - Hub Management v0.1.170
+
+- Fișa clientului se deschide mai repede în Facturare și în registrul separat. Istoricul încasărilor reutilizează datele încărcate în fișă.
+- După salvarea unei încasări, aplicația recitește soldurile. Dacă citirea eșuează, poți reîncărca datele fără să repeți încasarea.
+- În registrul separat, aplicația verifică identitatea clientului înainte de salvare și actualizează suma propusă după aplicarea unui credit.
+- Actualizarea de la 0.1.169 descarcă doar componentele schimbate, fără reinstalare și fără modificări ale structurii bazei de date.
+
 ### VR - Hub Management v0.1.169
 
 - Facturare și Daily Cash se pregătesc în fundal pentru o primă deschidere mai rapidă. Listele de produse și angajați se citesc la deschiderea formularelor.
