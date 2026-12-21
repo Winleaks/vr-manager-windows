@@ -36,7 +36,11 @@ export function getDocumentSyncStatus(): DocumentSyncStatus {
           : 'Documentele așteaptă verificarea facturării. Reîncercarea este automată; verifică legătura cu Drive pe Writer dacă mesajul persistă.',
   };
   const reader = normalBillingReadDatabase(db);
-  return { ...documentSyncStatus(reader), running, workerError: workerError || invoiceCopyCleanupError(reader),
+  // The idle case needs neither a full count nor the invoice/credit-note detail join.
+  const queue = reader.prepare("SELECT 1 FROM document_sync_queue WHERE state!='ready' LIMIT 1").get()
+    ? documentSyncStatus(reader)
+    : { pending: 0, blocked: 0, items: [] };
+  return { ...queue, running, workerError: workerError || invoiceCopyCleanupError(reader),
     canRetry, connected, verificationPending: false, statusMessage: null };
 }
 

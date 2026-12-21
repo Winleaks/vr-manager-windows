@@ -48,6 +48,8 @@ window.desktopApi = {
     retryDocumentSync:async()=>{calls.push('retry-documents');return structuredClone(documentStatus)},
   },
   billing: {
+    getSyncOverview:async()=>({documents:structuredClone(documentStatus),
+      financial:{writer:role==='writer',publishing:false,pending:0,blocked:[],temporary:false}}),
     getSettings: async () => ({}),
     getCreditNotes: async () => [], getCreditNoteDraft: async () => [invoice],
     getIssuers: async () => [{ id: 1, legal_name: 'Fixture Issuer' }],
@@ -159,6 +161,8 @@ if (new URLSearchParams(location.search).has('navigation')) {
   const delayed = async <T,>(value: T) => { await new Promise(resolve => setTimeout(resolve, 150)); return structuredClone(value); };
   Object.assign(window.desktopApi.billing, {
     getAllCompaniesAndStores: () => delayed(companies), getInvoices: () => delayed(invoices),
+    getInvoicePage: ({page=1}) => delayed({rows:[...invoices].reverse().slice((page-1)*50,page*50),
+      total:invoices.length,page,pageSize:50}),
     getTestMode: async () => ({ enabled: false }),
     getCompanyProfile: (id: number) => delayed({ company: companies[id - 1], stores: company.stores,
       invoices, payments: [], issuers: [{ id: 1, legal_name: 'Fixture Issuer' }] }),
@@ -172,11 +176,11 @@ if (new URLSearchParams(location.search).has('navigation')) {
   if (new URLSearchParams(location.search).get('case') === 'navigation') location.hash = '/facturare/clienti';
 }
 
-const [{ BillingCreditNotes }, { ProtectedRegistry }, { BillingClients }, { InvoiceEditorModal }, { SettingsEntities }, { DocumentSyncBanner }, { BillingLayout }, { BillingManualInvoice }, { ProtectedTransferModal }] = await Promise.all([
+const [{ BillingCreditNotes }, { ProtectedRegistry }, { BillingClients }, { InvoiceEditorModal }, { SettingsEntities }, { SyncBanners }, { BillingLayout }, { BillingManualInvoice }, { ProtectedTransferModal }] = await Promise.all([
   import('../../src/pages/BillingCreditNotes'), import('../../src/pages/ProtectedRegistry'),
   import('../../src/pages/BillingClients'), import('../../src/components/InvoiceEditorModal'),
   import('../../src/pages/SettingsEntities'),
-  import('../../src/components/DocumentSyncBanner'),
+  import('../../src/components/SyncBanners'),
   import('../../src/pages/BillingLayout'),
   import('../../src/pages/BillingManualInvoice'),
   import('../../src/components/ProtectedTransferModal'),
@@ -190,7 +194,7 @@ export function Harness() {
   if (testCase === 'transfer') return <ProtectedTransferModal invoiceId="synthetic" onClose={()=>{}} onChanged={()=>{}} />;
   if (testCase === 'navigation') return <HashRouter><Routes><Route path="/facturare/*" element={<BillingLayout />} /></Routes></HashRouter>;
   return <>
-    {testCase === 'sync' ? <DocumentSyncBanner /> : null}
+    {testCase === 'sync' ? <SyncBanners /> : null}
     {testCase !== 'protected' && <>
       <FeedbackHost />
       <div className="flex gap-3 p-3">

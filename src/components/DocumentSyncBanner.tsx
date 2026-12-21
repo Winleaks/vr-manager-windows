@@ -4,33 +4,21 @@ import { api } from '../shared/api';
 
 type Status = Awaited<ReturnType<typeof api.system.getDocumentSyncStatus>>;
 
-export function DocumentSyncBanner() {
-  const [status, setStatus] = useState<Status | null>(null);
-  const [error, setError] = useState('');
+export function DocumentSyncBanner({ status, onRetried }: {
+  status: Status | null | undefined;
+  onRetried: (status: Status) => void;
+}) {
+  const [retryError, setRetryError] = useState('');
   const [retrying, setRetrying] = useState(false);
   const busy = useRef(false);
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const refresh = async () => {
-      try {
-        const next = await api.system.getDocumentSyncStatus();
-        if (!stopped) { setStatus(next); setError(''); }
-      } catch (failure) {
-        if (!stopped) { setStatus(null); setError(failure instanceof Error ? failure.message : 'Starea documentelor Drive nu poate fi verificată.'); }
-      } finally {
-        if (!stopped) timer = setTimeout(refresh, 5000);
-      }
-    };
-    void refresh();
-    return () => { stopped = true; clearTimeout(timer); };
-  }, []);
+  useEffect(() => { setRetryError(''); }, [status]);
+  const error = status === null ? 'Starea documentelor Drive nu poate fi verificată.' : retryError;
 
   const retry = async () => {
     if (busy.current) return;
     busy.current = true; setRetrying(true);
-    try { setStatus(await api.system.retryDocumentSync()); setError(''); }
-    catch { setError('Reluarea nu a pornit. Verifică rolul Writer și conexiunea Drive.'); }
+    try { onRetried(await api.system.retryDocumentSync()); setRetryError(''); }
+    catch { setRetryError('Reluarea nu a pornit. Verifică rolul Writer și conexiunea Drive.'); }
     finally { busy.current = false; setRetrying(false); }
   };
   if (!error && !status?.pending && !status?.workerError && !status?.verificationPending) return null;

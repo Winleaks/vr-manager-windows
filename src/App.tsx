@@ -18,8 +18,7 @@ import { SettingsEntities } from './pages/SettingsEntities';
 const DailyCashLayout = lazy(() => import('./pages/DailyCashLayout').then(module => ({ default: module.DailyCashLayout })));
 import { ProtectedRegistry, ProtectedRegistryHotspot } from './pages/ProtectedRegistry';
 import { FeedbackHost } from './components/FeedbackHost';
-import { DocumentSyncBanner } from './components/DocumentSyncBanner';
-import { FinancialSyncBanner } from './components/FinancialSyncBanner';
+import { SyncBanners } from './components/SyncBanners';
 
 function Sidebar() {
   const location = useLocation();
@@ -96,8 +95,7 @@ export default function App() {
   useEffect(()=>{const wake=()=>{void api.dailyCash.wakeDriverCashSync().catch(()=>{});void api.billing.wakePublication().catch(()=>{});};window.addEventListener('online',wake);return()=>window.removeEventListener('online',wake);},[]);
   return (
     <>
-      <DocumentSyncBanner />
-      <FinancialSyncBanner />
+      <SyncBanners />
       <HashRouter>
         <Suspense fallback={<div role="status" className="p-8">Se încarcă...</div>}>
         <Routes>

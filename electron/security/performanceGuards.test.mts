@@ -153,3 +153,56 @@ test('a correction arriving after the cash sync snapshot is sent once and only c
     } finally { db.close(); }
   }
 });
+
+test('sync overview retains independent errors, pending states and role boundaries', async () => {
+  const handlers = new Map<string, () => Promise<any>>();
+  const database = { db: {} };
+  let role = 'writer', visibility = true, documentFailure = false, queueReads = 0;
+  const imports: Record<string,unknown> = {
+    '../database/db': database,
+    '../device/deviceRole': {getDeviceRole:()=>role},
+    './trustedHandler': {handleTrustedIpc:(name:string, handler:()=>Promise<any>)=>handlers.set(name,handler)},
+    '../protectedRegistry/service': {
+      ensureNormalBillingVisibility:async()=>{if(!visibility) throw Error('unverified');},
+      hasPendingProtectedFinancialPublication:()=>true, isProtectedBillingPublishing:()=>true,
+    },
+    '../integrations/billingPublisher': {isBillingPublishing:()=>false},
+    '../database/financialPublicationState': {financialPublicationQueue:()=>{
+      queueReads++;
+      return [{name:'A',state:'association_required',reason:'private'},{name:'B',state:'temporary_error'}];
+    }},
+    '../integrations/documentSync': {getDocumentSyncStatus:()=>{
+      if(documentFailure) throw Error('offline');
+      return {verificationPending:!visibility};
+    }},
+  };
+  const code = ts.transpileModule(readFileSync(new URL('../ipc/billingHandlers.ts',import.meta.url),'utf8'),
+    {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+  const api:any = {};
+  runInNewContext(code,{exports:api,require:(name:string)=>imports[name]??{}});
+  api.registerBillingHandlers();
+  const read=handlers.get('billing:syncOverview')!;
+  assert.equal(isChannelAllowedForRole('viewer','billing:syncOverview'),true);
+  for(const channel of ['billing:publishNow','system:retryDocumentSync']) assert.equal(isChannelAllowedForRole('viewer',channel),false);
+  const first=await read();
+  assert.deepEqual({...first.financial},{writer:true,publishing:true,pending:3,blocked:['A'],temporary:true});
+  assert.equal(first.documents.verificationPending,false);
+  visibility=false;
+  const unverified=await read();
+  assert.equal(unverified.financial,null);
+  assert.equal(unverified.documents.verificationPending,true);
+  assert.equal(queueReads,1);
+  visibility=true;
+  documentFailure=true;
+  const partial=await read();
+  assert.equal(partial.financial.pending,3);
+  assert.equal(partial.documents,null);
+  const stale=read();
+  database.db={};
+  assert.deepEqual({...await stale},{financial:null,documents:null});
+  const demoted=read();
+  role='viewer';
+  assert.deepEqual({...await demoted},{financial:null,documents:null});
+  assert.equal(queueReads,2);
+  assert.equal((await read()).financial.writer,false);
+});

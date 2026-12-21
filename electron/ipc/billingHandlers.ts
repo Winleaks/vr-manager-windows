@@ -1,4 +1,5 @@
-import { syncCreditNoteDocument } from '../integrations/documentSync';
+import type { SyncOverview } from '../../src/shared/syncOverview';
+import { getDocumentSyncStatus, syncCreditNoteDocument } from '../integrations/documentSync';
 import { scheduleProtectedBillingPublication, forceProtectedBillingPublication } from '../protectedRegistry/service';
 import {startDriverCashSync} from '../integrations/driverCashNotifications';
 import * as billingRepo from '../database/repositories/billingRepo';
@@ -34,6 +35,7 @@ import {
   ensureNormalBillingVisibility,
   hasPendingProtectedFinancialPublication,
   protectedFinancialPublicationStatus,
+  isProtectedBillingPublishing,
 } from '../protectedRegistry/service';
 import { assignEstimatedInvoiceReferences } from '../../src/utils/invoicePreviewNumbering';
 import { localInvoiceCatalog, priceInvoiceCatalog } from '../integrations/invoiceCatalogPricing';
@@ -323,6 +325,31 @@ export function registerBillingHandlers() {
     }
     const error = await shell.openPath(filePath);
     return error ? { success: false, message: error } : { success: true, filePath };
+  });
+
+  // Verify inside this handler so a failed financial projection still returns
+  // the document worker's verification-pending message, never unfiltered rows.
+  handleTrustedIpc('billing:syncOverview', async (): Promise<SyncOverview> => {
+    const connection = db;
+    const writer = getDeviceRole() === 'writer';
+    const result: SyncOverview = { financial: null, documents: null };
+    try {
+      await ensureNormalBillingVisibility();
+      if (connection !== db || writer !== (getDeviceRole() === 'writer')) return result;
+      const queue = financialPublicationQueue(connection);
+      result.financial = {
+        writer,
+        publishing: isBillingPublishing() || isProtectedBillingPublishing(),
+        pending: queue.length + Number(hasPendingProtectedFinancialPublication()),
+        blocked: queue.filter(row => row.state === 'association_required').map(row => row.name),
+        temporary: queue.some(row => row.state === 'temporary_error'),
+      };
+    } catch { /* Unknown must never be shown as synchronized. */ }
+    if (connection === db && writer === (getDeviceRole() === 'writer')) {
+      try { result.documents = getDocumentSyncStatus(); }
+      catch { /* Keep the independent financial status available. */ }
+    }
+    return result;
   });
 
   handleTrustedIpc('billing:publicationStatus', () => {

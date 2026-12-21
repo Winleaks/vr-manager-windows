@@ -142,6 +142,7 @@ export const desktopApi = {
   },
   billing: {
     wakePublication: () => ipcRenderer.invoke('billing:wakePublication'),
+    getSyncOverview: (): Promise<import('../src/shared/syncOverview').SyncOverview> => ipcRenderer.invoke('billing:syncOverview'),
     getPublicationStatus: () => ipcRenderer.invoke('billing:publicationStatus'),
     publishNow: () => ipcRenderer.invoke('billing:publishNow'),
     getInvoice: (invoiceId: number) => ipcRenderer.invoke('billing:getInvoice', invoiceId),

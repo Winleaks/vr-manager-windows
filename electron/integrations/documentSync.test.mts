@@ -188,3 +188,23 @@ test('manual document retries during a batch coalesce and do not wait for the ne
     assert.equal(queue.documentSyncStatus(f.db).pending, 0);
   } finally { f.close(); }
 });
+
+test('idle document status skips detail reads, then reflects blocked work without modifying rows',()=>{
+  const f=fixture();
+  try {
+    f.db.exec("UPDATE document_sync_queue SET state='ready'");
+    const original=f.db.prepare.bind(f.db);
+    const queries:string[]=[];
+    f.db.prepare=((sql:string)=>{queries.push(sql);return original(sql)}) as typeof f.db.prepare;
+    const idle=f.api.getDocumentSyncStatus();
+    assert.equal(idle.pending,0);
+    assert.equal(idle.items.length,0);
+    assert.equal(queries.filter(sql=>sql.includes('FROM document_sync_queue')).length,1);
+    f.db.exec("UPDATE document_sync_queue SET state='blocked' WHERE kind='invoice' AND document_id=1");
+    const before=original('SELECT total_changes() n').get();
+    const active=f.api.getDocumentSyncStatus();
+    assert.equal(active.blocked,1);
+    assert.equal(active.items[0].reference,'FIX-1');
+    assert.deepEqual(original('SELECT total_changes() n').get(),before);
+  } finally {f.close();}
+});

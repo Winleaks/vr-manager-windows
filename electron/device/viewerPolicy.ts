@@ -81,6 +81,7 @@ const VIEWER_ALLOWED_CHANNELS = new Set([
   'billing:getProducts',
   'billing:getVrBakerStatus',
   'billing:publicationStatus',
+  'billing:syncOverview',
 ]);
 
 export function isChannelAllowedForRole(role: DeviceRole, channel: string) {

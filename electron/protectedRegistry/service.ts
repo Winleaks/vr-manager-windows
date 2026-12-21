@@ -157,6 +157,7 @@ const protectedUploader = new ProtectedOutboxWorker(protectedOutbox, commitPendi
 let protectedBillingPublishing = false;
 let protectedBillingQueued = false;
 let protectedFinancialGeneration = 0;
+export function isProtectedBillingPublishing() { return protectedBillingPublishing; }
 export function protectedFinancialPublicationStatus() {
   const read=(key:string)=>(db.prepare('SELECT value FROM app_settings WHERE key=?').get(key) as {value:string}|undefined)?.value;
   return {pending:hasPendingProtectedFinancialPublication(),publishing:protectedBillingPublishing,
