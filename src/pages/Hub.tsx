@@ -1,3 +1,4 @@
+import { prepareHubRoutes, prepareRoute } from './hubRoutes';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
@@ -107,6 +108,7 @@ const modules = [
 
 export function Hub() {
   const navigate = useNavigate();
+  useEffect(prepareHubRoutes, []);
   const [writer, setWriter] = useState(false);
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState<string>('0.1.70');
@@ -169,6 +171,8 @@ export function Hub() {
           {modules.filter(mod => writer || mod.id !== 'soferi').map((mod) => (
             <div
               key={mod.id}
+              onPointerEnter={() => prepareRoute(mod.id)}
+              onFocus={() => prepareRoute(mod.id)}
               role={mod.active ? 'link' : undefined}
               tabIndex={mod.active ? 0 : undefined}
               onKeyDown={event => { if (event.key === 'Enter' && mod.active && mod.path) navigate(mod.path); }}

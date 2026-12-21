@@ -1,9 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../shared/api';
 import type { SalesIssuer } from '../shared/salesDayBook';
-import { salesDayBookWorkbook } from '../utils/salesDayBookWorkbook';
-
-import { customerDebtWorkbook } from '../utils/customerDebtWorkbook';
 
 export function BillingExports() {
   const [kind, setKind] = useState('sales');
@@ -27,6 +24,7 @@ export function BillingExports() {
           setMessage('Nu există facturi cu rest de plată pentru firma și perioada selectate.');
           return;
         }
+        const { customerDebtWorkbook } = await import('../utils/customerDebtWorkbook');
         buffer = await customerDebtWorkbook(report);
       } else {
         const report = await api.billing.getSalesDayBook(issuer, from, to);
@@ -34,6 +32,7 @@ export function BillingExports() {
           setMessage('Nu există documente pentru firma și perioada selectate.');
           return;
         }
+        const { salesDayBookWorkbook } = await import('../utils/salesDayBookWorkbook');
         buffer = await salesDayBookWorkbook(report);
       }
       const result = await api.system.saveFile({

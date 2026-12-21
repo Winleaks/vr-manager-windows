@@ -2,18 +2,19 @@ import { useEffect, useState } from 'react';
 import { api } from '../shared/api';
 import type { DriverCollectionsReport as Report } from '../shared/driverCollections';
 const money = (pence: number) => `£${(pence / 100).toFixed(2)}`;
-export function DriverCollectionsReport({ startDate, endDate, refreshKey }: { startDate: string; endDate: string; refreshKey: unknown }) {
-  const [drivers, setDrivers] = useState<Array<{ id: number; name: string }>>([]);
+export function DriverCollectionsReport({ startDate, endDate, refreshKey, catalog }: { catalog?: {id:number; name:string}[]; startDate: string; endDate: string; refreshKey: unknown }) {
+  const [drivers, setDrivers] = useState<Array<{ id: number; name: string }>>(catalog ?? []);
   const [driverId, setDriverId] = useState('');
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
+    if (catalog) { setDrivers(catalog); return; }
     let active = true;
     api.drivers.getAll().then(rows => { if (active) setDrivers(rows); }).catch(() => { if (active) setError('Lista șoferilor nu a putut fi încărcată.'); });
     return () => { active = false; };
-  }, [retry, refreshKey]);
+  }, [catalog, retry, refreshKey]);
   useEffect(() => {
     let active = true;
     setReport(null); setError('');

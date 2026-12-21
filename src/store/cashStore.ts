@@ -6,6 +6,7 @@ interface CashStore {
   activeDay: any;
   revision: number;
   drivers: any[];
+  reportDrivers?: {id:number; name:string}[];
   employees: any[];
   products: any[];
   isModalOpen: 'incasare' | 'vanzare' | 'plata' | 'colectare' | 'z' | null;
@@ -54,12 +55,14 @@ export const useCashStore = create<CashStore>((set) => ({
       notify('Operațiunea a fost salvată. Redeschide Casa pentru a verifica soldul și stocul.');
     }
     set(state => ({
-      ...(applyDay && { activeDay: day.status === 'fulfilled' ? day.value : null, revision: state.revision + 1 }),
+      ...(applyDay && { activeDay: day.status === 'fulfilled' ? day.value : null, revision: state.revision + 1, reportDrivers: undefined }),
       ...(applyProducts && { products: products.status === 'fulfilled' ? activeRows(products.value) : [] }),
     }));
   },
   loadData: async () => {
     const dayRequest = ++latestDay;
+    // The module may have been prepared on the Hub before midnight.
+    const today = new Date().toISOString().slice(0, 10);
     const catalogRequest = ++latestCatalog;
     const productRequest = ++latestProducts;
     const [day, drivers, employees, products] = await Promise.all([
@@ -70,7 +73,9 @@ export const useCashStore = create<CashStore>((set) => ({
     set(state => ({
       ...(dayRequest === latestDay && { activeDay: day, revision: state.revision + 1 }),
       ...(productRequest === latestProducts && { products: activeRows(products) }),
+      ...(state.revision === 0 && { dateFilter: { startDate: today, endDate: today } }),
       drivers: activeRows(drivers),
+      reportDrivers: drivers,
       employees: activeRows(employees),
     }));
   }

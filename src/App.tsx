@@ -1,4 +1,5 @@
-import {lazy, Suspense, useEffect} from 'react';
+import { BillingLayout, DailyCashLayout } from './pages/hubRoutes';
+import {Suspense, useEffect} from 'react';
 import {api} from './shared/api';
 import { HashRouter, Routes, Route, Link, useLocation } from 'react-router-dom';
 import { LayoutDashboard, Wheat, CakeSlice, Settings, ArrowRightLeft, History } from 'lucide-react';
@@ -15,7 +16,6 @@ import { SettingsLayout } from './pages/SettingsLayout';
 import { SettingsSystem } from './pages/SettingsSystem';
 import { BillingSettings } from './pages/BillingSettings';
 import { SettingsEntities } from './pages/SettingsEntities';
-const DailyCashLayout = lazy(() => import('./pages/DailyCashLayout').then(module => ({ default: module.DailyCashLayout })));
 import { ProtectedRegistry, ProtectedRegistryHotspot } from './pages/ProtectedRegistry';
 import { FeedbackHost } from './components/FeedbackHost';
 import { SyncBanners } from './components/SyncBanners';
@@ -85,7 +85,6 @@ function StocLayout() {
 
 import { UpdateModal } from './components/UpdateModal';
 
-const BillingLayout = lazy(() => import('./pages/BillingLayout').then(module => ({ default: module.BillingLayout })));
 
 export default function App() {
   useEffect(() => {

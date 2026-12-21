@@ -1,3 +1,4 @@
+import { useCashRole } from '../hooks/useCashRole';
 import { isStaleDriverReceipt, reviewDriverReceipt } from '../shared/driverCashRevision';
 import {DriverCashStatus} from '../components/DriverCashStatus';
 import { confirmAction, notify } from '../utils/feedback';
@@ -27,13 +28,10 @@ export function TransactionHistoryPage({ title, category, icon, color, modalType
   const [editDriverId, setEditDriverId] = useState('');
   const [editSource, setEditSource] = useState('');
   const [editNotes, setEditNotes] = useState('');
-  const [deviceRole, setDeviceRole] = useState<'writer' | 'viewer'>('viewer');
+  const deviceRole = useCashRole();
 
   const transactionsTrigger = useCashStore(state => state.revision);
 
-  useEffect(() => {
-    api.system.getDeviceRole().then((state) => setDeviceRole(state.role)).catch(() => {});
-  }, []);
 
   useEffect(() => {
     let current = true;

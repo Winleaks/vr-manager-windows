@@ -1,3 +1,4 @@
+import { useCashRole } from '../hooks/useCashRole';
 import { notify } from '../utils/feedback';
 import { useState, useEffect, useRef } from 'react';
 import { Routes, Route, Link, useLocation, Navigate } from 'react-router-dom';
@@ -19,10 +20,7 @@ import { useCashStore } from '../store/cashStore';
 import { NumericInput } from '../components/NumericInput';
 
 function DailyCashSidebar() {
-  const [writer, setWriter] = useState(false);
-  useEffect(() => {
-    api.system.getDeviceRole().then(state => setWriter(state.role === 'writer')).catch(() => {});
-  }, []);
+  const writer = useCashRole() === 'writer';
   const location = useLocation();
   const isActive = (path: string) => location.pathname === path;
 

@@ -1,3 +1,4 @@
+import { useCashRole } from '../hooks/useCashRole';
 import { isStaleDriverReceipt, reviewDriverReceipt } from '../shared/driverCashRevision';
 import { DriverCollectionsReport } from '../components/DriverCollectionsReport';
 import { confirmAction, notify } from '../utils/feedback';
@@ -18,19 +19,16 @@ import { DateRangePicker } from '../components/DateRangePicker';
 import { api } from '../shared/api';
 
 export function DailyCash() {
-  const { activeDay, dateFilter, setDateFilter, revision, refreshDay } = useCashStore();
+  const { activeDay, dateFilter, setDateFilter, revision, refreshDay, reportDrivers } = useCashStore();
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [deviceRole, setDeviceRole] = useState<'writer' | 'viewer'>('viewer');
+  const deviceRole = useCashRole();
   const [initializingBalance, setInitializingBalance] = useState(false);
   const [selectedReport, setSelectedReport] = useState<any | null>(null);
   const [reportAction, setReportAction] = useState<'close' | 'reopen' | 'whatsapp' | null>(null);
 
-  useEffect(() => {
-    api.system.getDeviceRole().then((state) => setDeviceRole(state.role)).catch(() => {});
-  }, []);
 
   useEffect(() => {
     let current = true;
@@ -190,7 +188,7 @@ export function DailyCash() {
           </div>
         </div>
 
-        <DriverCollectionsReport startDate={dateFilter.startDate} endDate={dateFilter.endDate} refreshKey={revision} />
+        <DriverCollectionsReport catalog={reportDrivers} startDate={dateFilter.startDate} endDate={dateFilter.endDate} refreshKey={revision} />
 
         {/* Dashboard Cards */}
         {!failed && !loading && <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
