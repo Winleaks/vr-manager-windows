@@ -121,7 +121,7 @@ interface AuthState {
 }
 
 interface Session {
-  checkedStockVault?: WeakRef<ProtectedRegistryVault>;
+  checkedStock?: { vault: WeakRef<ProtectedRegistryVault>; connection: WeakRef<typeof db> };
   role?: 'writer' | 'viewer';
   viewerKey?: Buffer;
   webContentsId: number;
@@ -427,8 +427,9 @@ async function stageProtectedMutation(webContentsId: number, operationId: string
     current.vault = next; current.envelope = envelope;
   }
   replayPastryStock(db,next);
+  const checkedStock = { vault: new WeakRef(next), connection: new WeakRef(db) };
   for (const current of sessions.values()) {
-    if (current.role === 'writer' && current.vault === next) current.checkedStockVault = new WeakRef(next);
+    if (current.role === 'writer' && current.vault === next) current.checkedStock = checkedStock;
   }
   void protectedUploader.start();
   return next;
@@ -436,11 +437,12 @@ async function stageProtectedMutation(webContentsId: number, operationId: string
 
 function setSession(session: Session) {
   session.role ??= getDeviceRole();
-  // Writes and recovery can replace the vault even on an existing session.
-  // Only remember a successful replay, without retaining old decrypted data.
-  if (session.role === 'writer' && session.checkedStockVault?.deref() !== session.vault) {
+  // A restore or rollback can replace SQLite without replacing the vault.
+  // Remember only successful replays, without retaining either old object.
+  const checked = session.checkedStock;
+  if (session.role === 'writer' && (checked?.vault.deref() !== session.vault || checked?.connection.deref() !== db)) {
     replayPastryStock(db, session.vault);
-    session.checkedStockVault = new WeakRef(session.vault);
+    session.checkedStock = { vault: new WeakRef(session.vault), connection: new WeakRef(db) };
   }
   const prior = sessionTimers.get(session.webContentsId);
   if (prior) clearTimeout(prior);

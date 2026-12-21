@@ -142,7 +142,16 @@ test('protected list and profile keep an assigned local balance separate from a 
   }
 });
 
-test('protected reads replay stock once per loaded vault, retry failures and enforce expiry', async () => {
+test('protected reads replay stock once per vault and database, retry failures and enforce expiry', async (t) => {
+  const { default: Database } = await import('better-sqlite3');
+  const { initialSchema } = await import('./schema.ts');
+  const { replayPastryStock } = await import('../protectedRegistry/pastryStock.ts');
+  const databases = [new Database(':memory:'), new Database(':memory:')];
+  t.after(() => databases.forEach(connection => connection.close()));
+  for (const connection of databases) {
+    connection.exec(initialSchema);
+    connection.exec("INSERT INTO finished_products(name,external_product_id,current_stock) VALUES('Bread','bread',10)");
+  }
   const { readFileSync } = await import('node:fs');
   const { default: ts } = await import('typescript');
   const source = ts.createSourceFile('service.ts', readFileSync(new URL('../protectedRegistry/service.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
@@ -156,13 +165,18 @@ test('protected reads replay stock once per loaded vault, retry failures and enf
   const deps = {
     sessions, sessionTimers: new Map(), SESSION_MS: 60000, setTimeout: () => 0,
     lockProtectedRegistry: (id: number) => sessions.delete(id), getDeviceRole: () => 'writer',
-    db: {}, replayPastryStock: () => { attempts++; if (fail) throw Error('stock'); },
+    db: databases[0], replayPastryStock: (...args: Parameters<typeof replayPastryStock>) => {
+      attempts++;
+      if (fail) throw Error('stock');
+      replayPastryStock(...args);
+    },
     protectedCompanyProfile, invoiceBalanceRows, displayInvoices,
   };
-  const service = new Function(...Object.keys(deps), code + '\nreturn {setSession, getProtectedCompanyProfile, listProtectedInvoices}')( ...Object.values(deps));
+  const service = new Function(...Object.keys(deps), code + '\nreturn {setSession, getProtectedCompanyProfile, listProtectedInvoices, replaceDb: next => { db = next; }}')( ...Object.values(deps));
   const vault = createEmptyProtectedVault();
   vault.invoices.push({ id: 'one', companyId: 1, companyKey: 'local:1', totalAmount: 9,
     paidAmount: 0, creditedAmount: 0, items: [{ id: 'line' }] } as any);
+  vault.pastryMovements = [{ request: 'movement', product: 'bread', delta: 2 }];
   const session = { webContentsId: 1, vault, lastActivity: 0 };
   const read = () => service.getProtectedCompanyProfile(1, 1, 'local:1');
   service.setSession(session);
@@ -183,6 +197,20 @@ test('protected reads replay stock once per loaded vault, retry failures and enf
   assert.equal(sessions.size, 0);
   service.setSession({ webContentsId: 1, vault: session.vault });
   assert.equal(attempts, 4);
+  const stocks = () => databases.map(connection => connection.prepare('SELECT current_stock FROM finished_products').pluck().get());
+  assert.deepEqual(stocks(), [8,10]);
+  service.replaceDb(databases[1]);
+  await read();
+  await read();
+  assert.deepEqual(stocks(), [8,8]);
+  assert.equal(attempts, 5);
+  service.replaceDb(databases[0]);
+  await read();
+  assert.equal(attempts, 6);
+  assert.deepEqual(stocks(), [8,8]);
+  for (const connection of databases) {
+    assert.equal(connection.prepare('SELECT count(*) FROM pastry_cash_events').pluck().get(), 1);
+  }
 });
 
 test('protected lists and draft preserve current credit, historical stores and issuer isolation', async () => {
