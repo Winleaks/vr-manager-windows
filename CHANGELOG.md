@@ -1,3 +1,11 @@
+### VR - Hub Management v0.1.171
+
+- Facturile, soldurile și încasările se încarcă mai repede în fișa clientului din ambele registre.
+- Registrul de casă și rapoartele de încasări citesc mai puține date din istoricul tranzacțiilor.
+- Sincronizarea catalogului păstrează PDF-urile facturilor când ordinea produselor nu s-a schimbat.
+- După restaurarea unei copii de siguranță, registrul separat verifică din nou mișcările de stoc din patiserie.
+- Actualizarea de la 0.1.170 descarcă doar componentele schimbate, fără reinstalare.
+
 ### VR - Hub Management v0.1.170
 
 - Fișa clientului se deschide mai repede în Facturare și în registrul separat. Istoricul încasărilor reutilizează datele încărcate în fișă.
