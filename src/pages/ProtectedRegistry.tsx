@@ -263,7 +263,7 @@ function ClientsPanel() {
     const version = ++request.current;
     setLoading(true); setLoadError('');
     try {
-      const [companies, invoices] = await Promise.all([api.protectedRegistry.getCompanies(), api.protectedRegistry.getInvoices()]);
+      const [companies, invoices] = await Promise.all([api.protectedRegistry.getCompanies(), api.protectedRegistry.getInvoices('balances')]);
       const ordered = orderProtectedCompanies(companies, invoices);
       if (version === request.current) setCompanies(ordered);
     } catch (error) {

@@ -111,7 +111,7 @@ export function registerProtectedRegistryHandlers() {
   handleTrustedIpc('protectedRegistry:getManualData', (event) => getProtectedManualInvoiceData(event.sender.id));
   handleTrustedIpc('protectedRegistry:createManualInvoice', (event, data) => createProtectedManualInvoice(event.sender.id, data, data?.operationId));
   handleTrustedIpc('protectedRegistry:getCompanyProfile', (event, id, key) => getProtectedCompanyProfile(event.sender.id, id, key));
-  handleTrustedIpc('protectedRegistry:getInvoices', (event) => listProtectedInvoices(event.sender.id));
+  handleTrustedIpc('protectedRegistry:getInvoices', (event, mode) => listProtectedInvoices(event.sender.id, mode));
   handleTrustedIpc('protectedRegistry:cancelInvoice', (event, data) => cancelProtectedInvoice(event.sender.id, data?.invoiceId, data?.reason, data?.operationId));
   handleTrustedIpc('protectedRegistry:reissueInvoice', (event, data) => reissueProtectedInvoice(event.sender.id, data?.invoiceId, data?.operationId));
   handleTrustedIpc('protectedRegistry:deleteTestInvoice', (event, data) => deleteProtectedTestInvoice(event.sender.id, data?.invoiceId, data?.confirmation, data?.operationId));

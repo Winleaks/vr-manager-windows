@@ -180,7 +180,8 @@ const registryFixture = { ...window.desktopApi.protectedRegistry };
 window.desktopApi.protectedRegistry.getCompanyProfile = async (id: number, key: string) => {
   const belongs = (row: any) => row.companyId === id;
   return {
-    invoices: (await registryFixture.getInvoices()).filter(belongs),
+    invoices: (await registryFixture.getInvoices()).filter(belongs).map(
+      ({ items: _items, companySnapshot: _company, storeSnapshot: _store, issuerSnapshot: _issuer, ...row }: any) => row),
     payments: (await registryFixture.getPayments()).filter(belongs),
     balances: (await registryFixture.getCreditBalances()).filter(belongs),
     notes: (await registryFixture.getCreditNotes()).filter(belongs),

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createEmptyProtectedVault } from '../protectedRegistry/types.ts';
 import { orderProtectedCompanies } from '../../src/utils/protectedCompanyOrder.ts';
-import { displayInvoices, protectedCompanyProfile } from '../protectedRegistry/companyProfile.ts';
+import { displayInvoices, invoiceBalanceRows, protectedCompanyProfile } from '../protectedRegistry/companyProfile.ts';
 
 test('protected profile keeps historical invoices, separates issuers and reflects payments and reversals without mutating the vault', () => {
   const vault = createEmptyProtectedVault();
@@ -21,9 +21,15 @@ test('protected profile keeps historical invoices, separates issuers and reflect
   vault.invoices.push({ ...vault.invoices[0], id: 'old', companyKey: 'legacy', sequenceNumber: 0, status: 'cancelled' });
   vault.creditApplications.push({ ...vault.creditApplications[0], amount: 1, reversedAt: '2026-02-01' });
   vault.creditEntries.push({ ...vault.creditEntries[0], issuerCode: 'vatra', availableAmount: 1.25 });
+  vault.invoices[0].items = [{ id: 'original' } as any];
   const before = structuredClone(vault);
   const read = () => protectedCompanyProfile(vault, 1, 'a');
   const first = read();
+  assert.equal('items' in first.invoices[0], false);
+  assert.deepEqual(invoiceBalanceRows(vault), vault.invoices.map(invoice => {
+    const { companyId, companyKey, status, outstanding, localAssigned } = displayInvoices(vault).find(row => row.id === invoice.id)!;
+    return { companyId, companyKey, status, outstanding, localAssigned };
+  }));
   assert.deepEqual(first.invoices.map(row => row.outstanding), [10, 0]);
   assert.deepEqual(first.balances.map(row => row.available), [6, 1.25]);
   assert.deepEqual(first.applications.map(row => row.invoiceReference), ['a', 'a']);
@@ -129,8 +135,52 @@ test('protected list and profile keep an assigned local balance separate from a 
     paidAmount: 0, creditedAmount: 0, invoiceDate: '2026-09-21' } as any);
   for (const expected of [0, 13]) {
     const profile = protectedCompanyProfile(vault, client.id, client.companyKey);
+    assert.equal(orderProtectedCompanies([client], invoiceBalanceRows(vault))[0].outstanding, expected);
     assert.equal(orderProtectedCompanies([client], displayInvoices(vault))[0].outstanding, expected);
     assert.equal(profile.invoices.reduce((sum, invoice) => sum + invoice.outstanding, 0), expected);
     vault.assignments.length = 0;
   }
+});
+
+test('protected reads replay stock once per loaded vault, retry failures and enforce expiry', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { default: ts } = await import('typescript');
+  const source = ts.createSourceFile('service.ts', readFileSync(new URL('../protectedRegistry/service.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
+  const names = ['setSession', 'freshSession', 'getProtectedCompanyProfile', 'listProtectedInvoices'];
+  const functions = source.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text ?? ''));
+  const code = ts.transpileModule(functions.map(node => node.getText(source)).join('\n').replaceAll('export ', ''),
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const sessions = new Map();
+  let attempts = 0;
+  let fail = false;
+  const deps = {
+    sessions, sessionTimers: new Map(), SESSION_MS: 60000, setTimeout: () => 0,
+    lockProtectedRegistry: (id: number) => sessions.delete(id), getDeviceRole: () => 'writer',
+    db: {}, replayPastryStock: () => { attempts++; if (fail) throw Error('stock'); },
+    protectedCompanyProfile, invoiceBalanceRows, displayInvoices,
+  };
+  const service = new Function(...Object.keys(deps), code + '\nreturn {setSession, getProtectedCompanyProfile, listProtectedInvoices}')( ...Object.values(deps));
+  const vault = createEmptyProtectedVault();
+  vault.invoices.push({ id: 'one', companyId: 1, companyKey: 'local:1', totalAmount: 9,
+    paidAmount: 0, creditedAmount: 0, items: [{ id: 'line' }] } as any);
+  const session = { webContentsId: 1, vault, lastActivity: 0 };
+  const read = () => service.getProtectedCompanyProfile(1, 1, 'local:1');
+  service.setSession(session);
+  assert.deepEqual(await service.listProtectedInvoices(1, 'balances'), invoiceBalanceRows(vault));
+  assert.equal((await service.listProtectedInvoices(1))[0].items[0].id, 'line');
+  assert.equal((await read()).invoices[0].outstanding, 9);
+  assert.equal(attempts, 1);
+  session.vault = structuredClone(vault);
+  session.vault.invoices[0].paidAmount = 4;
+  fail = true;
+  await assert.rejects(read(), /stock/);
+  fail = false;
+  assert.equal((await read()).invoices[0].outstanding, 5);
+  await read();
+  assert.equal(attempts, 3);
+  session.lastActivity = 0;
+  await assert.rejects(read(), /expirat/);
+  assert.equal(sessions.size, 0);
+  service.setSession({ webContentsId: 1, vault: session.vault });
+  assert.equal(attempts, 4);
 });

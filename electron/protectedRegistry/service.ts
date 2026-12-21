@@ -18,7 +18,7 @@ import { protectedInvoiceOutstanding } from './invoiceOutstanding.ts';
 import { protectedStatementReport, validateProtectedStatement } from './statement.ts';
 import { generateStatementPdf } from '../reports/statementPdf.ts';
 import type { ProtectedStatementInput } from '../../src/shared/protectedStatement.ts';
-import { displayInvoices, displayApplications, displayBalances, displayNotes, profileDocuments, protectedCompanyProfile } from './companyProfile.ts';
+import { invoiceBalanceRows, displayInvoices, displayApplications, displayBalances, displayNotes, profileDocuments, protectedCompanyProfile } from './companyProfile.ts';
 import { protectedPaymentDisplay } from './paymentDisplay.ts';
 import { prepareTransferredPortalDocuments, prepareProtectedBillingDeliveries, publishProtectedBillingVault, protectedPublicationCompanyIds, queueNormalPublicationAfterProtected } from './billingPublication.ts';
 import { invoicePaymentTerms } from '../../src/shared/invoicePaymentTerms.ts';
@@ -121,6 +121,7 @@ interface AuthState {
 }
 
 interface Session {
+  checkedStockVault?: WeakRef<ProtectedRegistryVault>;
   role?: 'writer' | 'viewer';
   viewerKey?: Buffer;
   webContentsId: number;
@@ -427,13 +428,21 @@ async function stageProtectedMutation(webContentsId: number, operationId: string
     current.vault = next; current.envelope = envelope;
   }
   replayPastryStock(db,next);
+  for (const current of sessions.values()) {
+    if (current.role === 'writer' && current.vault === next) current.checkedStockVault = new WeakRef(next);
+  }
   void protectedUploader.start();
   return next;
 }
 
 function setSession(session: Session) {
   session.role ??= getDeviceRole();
-  if(session.role==='writer')replayPastryStock(db,session.vault);
+  // Writes and recovery can replace the vault even on an existing session.
+  // Only remember a successful replay, without retaining old decrypted data.
+  if (session.role === 'writer' && session.checkedStockVault?.deref() !== session.vault) {
+    replayPastryStock(db, session.vault);
+    session.checkedStockVault = new WeakRef(session.vault);
+  }
   const prior = sessionTimers.get(session.webContentsId);
   if (prior) clearTimeout(prior);
   session.lastActivity = Date.now();
@@ -1635,9 +1644,9 @@ export async function createProtectedManualInvoice(webContentsId: number, input:
   return { success: true, invoice, pdf: { success: true, pending: protectedOutbox.hasPending() } };
 }
 
-export async function listProtectedInvoices(webContentsId: number) {
+export async function listProtectedInvoices(webContentsId: number, mode?: unknown) {
   const session = await freshSession(webContentsId);
-  return displayInvoices(session.vault);
+  return mode === 'balances' ? invoiceBalanceRows(session.vault) : displayInvoices(session.vault);
 }
 
 export async function getProtectedCompanyProfile(webContentsId: number, id: unknown, key: unknown) {

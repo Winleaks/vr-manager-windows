@@ -1,21 +1,35 @@
 import type { ProtectedRegistryVault as Vault } from './types.ts';
 import { protectedPaymentDisplay } from './paymentDisplay.ts';
 
-export function displayInvoices(vault: Vault) {
+function invoiceAmounts(vault: Vault) {
   const assigned = new Set(vault.assignments.map(row => row.companyKey));
   const applied = new Map<string, number>();
   for (const row of vault.creditApplications) {
     if (!row.reversedAt) applied.set(row.invoiceId, (applied.get(row.invoiceId) ?? 0) + row.amount);
   }
+  return (invoice: Vault['invoices'][number]) => {
+    const appliedCredit = Math.round((applied.get(invoice.id) ?? 0) * 100) / 100;
+    const outstanding = invoice.status === 'cancelled' ? 0 :
+      Math.max(0, invoice.totalAmount - invoice.paidAmount - invoice.creditedAmount - appliedCredit);
+    const localAssigned = invoice.companyKey.startsWith('local:') && assigned.has(invoice.companyKey);
+    return { appliedCredit, outstanding, localAssigned };
+  };
+}
+
+export function invoiceBalanceRows(vault: Vault) {
+  const amounts = invoiceAmounts(vault);
+  return vault.invoices.map(invoice => {
+    const { companyId, companyKey, status } = invoice;
+    const { outstanding, localAssigned } = amounts(invoice);
+    return { companyId, companyKey, status, outstanding, localAssigned };
+  });
+}
+
+export function displayInvoices(vault: Vault) {
+  const amounts = invoiceAmounts(vault);
   return [...vault.invoices]
     .sort((a, b) => b.invoiceDate.localeCompare(a.invoiceDate) || b.sequenceNumber - a.sequenceNumber)
-    .map(invoice => {
-      const appliedCredit = Math.round((applied.get(invoice.id) ?? 0) * 100) / 100;
-      const outstanding = invoice.status === 'cancelled' ? 0 :
-        Math.max(0, invoice.totalAmount - invoice.paidAmount - invoice.creditedAmount - appliedCredit);
-      const localAssigned = invoice.companyKey.startsWith('local:') && assigned.has(invoice.companyKey);
-      return { ...invoice, appliedCredit, outstanding, localAssigned };
-    });
+    .map(invoice => ({ ...invoice, ...amounts(invoice) }));
 }
 
 export function displayNotes(vault: Vault) {
@@ -77,7 +91,9 @@ export function protectedCompanyProfile(vault: Vault, id: number, key: string) {
     creditApplications: vault.creditApplications.filter(belongs),
   };
   return {
-    invoices: displayInvoices(scoped),
+    // Edit, PDF and credit-note drafts read the original document by ID.
+    invoices: displayInvoices(scoped).map(({ items: _items, companySnapshot: _company,
+      storeSnapshot: _store, issuerSnapshot: _issuer, ...row }) => row),
     payments: protectedPaymentDisplay(scoped),
     balances: displayBalances(scoped),
     notes: displayNotes(scoped),
