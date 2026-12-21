@@ -1,6 +1,6 @@
 import type { PublicationReceipts } from './publicationReceipts.ts';
-import { getInvoiceFinancials } from '../database/creditNotes.ts';
-import { readInvoicePaymentTerms } from '../database/invoicePaymentTerms.ts';
+import { getInvoiceFinancialsBatch } from '../database/creditNotes.ts';
+import { readInvoiceTermsBatch } from '../database/invoicePaymentTerms.ts';
 import type Database from 'better-sqlite3';
 import { invoicePaymentTerms, type InvoicePaymentTerms } from '../../src/shared/invoicePaymentTerms.ts';
 import { moneyInPence } from '../database/billingPublication.ts';
@@ -59,7 +59,7 @@ export interface ProtectedPublicationOptions {
   receipts?: PublicationReceipts;
   priorityCompanyIds?: ReadonlySet<string>;
   lastPublished?: ReadonlyMap<string, number>;
-  prepareDocuments?: (companyId: string) => Promise<ReadonlyMap<string, string>>;
+  prepareDocuments?: (companyId: string, invoices: readonly ProtectedInvoice[]) => Promise<ReadonlyMap<string, string>>;
   shouldContinue?: () => boolean;
   onPublished?: (companyId: string) => void;
   assertCurrent?: () => void;
@@ -98,21 +98,39 @@ export function protectedBillingRevision(vault: Pick<ProtectedRegistryVault, 're
   return revision;
 }
 
-function appliedCredit(vault: ProtectedRegistryVault, invoiceId: string) {
-  return vault.creditApplications
-    .filter((entry) => entry.invoiceId === invoiceId && !entry.reversedAt && !entry.testEntry)
-    .reduce((total, entry) => total + entry.amount, 0);
+// Index only the immutable vault passed to this publication. SQLite mappings,
+// transferred invoices and portal document IDs must be read again after awaits.
+function publicationIndex(vault: ProtectedRegistryVault) {
+  const invoices = new Map<string, ProtectedInvoice[]>();
+  const applied = new Map<string, number>();
+  const credit = new Map<string, number>();
+  for (const row of vault.invoices) {
+    const group = invoices.get(row.companyKey) ?? [];
+    group.push(row);
+    invoices.set(row.companyKey, group);
+  }
+  for (const row of vault.creditApplications) {
+    if (!row.reversedAt && !row.testEntry) applied.set(row.invoiceId, (applied.get(row.invoiceId) ?? 0) + row.amount);
+  }
+  for (const row of vault.creditEntries) {
+    if (!row.testEntry) credit.set(row.companyKey, (credit.get(row.companyKey) ?? 0) + row.availableAmount);
+  }
+  return { invoices, applied, credit };
 }
 
 function handoffInvoices(db: Database.Database, companyId: number): ProtectedBillingDelivery['invoices'] {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='invoice_handoffs'").get()) return [];
-  const rows = db.prepare(`SELECT i.*,s.supabase_store_id FROM invoices i JOIN stores s ON s.id=i.store_id
+  const rows = db.prepare(`SELECT i.id,i.invoice_number,i.invoice_date,i.total_amount,i.paid_amount,i.status,i.drive_file_id,s.supabase_store_id FROM invoices i JOIN stores s ON s.id=i.store_id
     JOIN invoice_handoffs h ON h.invoice_id=i.id AND h.state='ready' WHERE s.company_id=?`).all(companyId) as Array<{id:number;supabase_store_id:string;invoice_number:string;invoice_date:string;total_amount:number;paid_amount:number;status:string;drive_file_id:string|null}>;
+  const ids = rows.map(row => row.id);
+  const financials = getInvoiceFinancialsBatch(db, ids);
+  const terms = readInvoiceTermsBatch(db, ids);
   return rows.map(row => {
     if (!UUID.test(row.supabase_store_id || '')) throw Error('Magazinul facturii normale nu mai este asociat platformei.');
-    const financial = getInvoiceFinancials(db,row.id);
+    const financial = financials.get(row.id);
+    if (!financial) throw Error('Factura nu există.');
     return { id:String(row.id), store_id:row.supabase_store_id,number:row.invoice_number,date:row.invoice_date,
-      ...readInvoicePaymentTerms(db,row.id,row.invoice_date), total:moneyInPence(row.total_amount),paid:moneyInPence(row.paid_amount),
+      ...terms(row), total:moneyInPence(row.total_amount),paid:moneyInPence(row.paid_amount),
       credited:moneyInPence(financial.creditedAmount),applied_credit:moneyInPence(financial.appliedCredit),
       outstanding:row.status==='cancelled'?0:moneyInPence(financial.outstanding),cancelled:row.status==='cancelled',drive_file_id:row.status==='cancelled'?null:row.drive_file_id };
   });
@@ -155,28 +173,48 @@ export function prepareProtectedBillingDeliveries(
   documentFileIds: ReadonlyMap<string, string> = new Map(),
 ): ProtectedBillingDelivery[] {
   if (vault.mode !== 'live') return [];
+  return prepareDeliveries(db, vault, documentFileIds, publicationIndex(vault), vault.assignments);
+}
+
+function validateDestination(db: Database.Database, companyId: string, invoices: readonly ProtectedInvoice[]) {
+  const companies = db.prepare('SELECT id FROM companies WHERE supabase_company_id=? COLLATE NOCASE').all(companyId) as Array<{ id: number }>;
+  if (companies.length !== 1) throw new Error('Compania registrului separat nu are o asociere VR Baker unică.');
+  const localCompanyId = companies[0].id;
+  const verified = new Set<string>();
+  for (const invoice of invoices) {
+    if (invoice.testDocument || invoice.transfer?.state === 'committed') continue;
+    if (!invoice.storeExternalId || !UUID.test(invoice.storeExternalId)) throw new Error('O factură din registrul separat nu are magazin VR Baker valid.');
+    const key = invoice.storeExternalId.toLowerCase();
+    if (verified.has(key)) continue;
+    const store = db.prepare('SELECT COUNT(*) AS count FROM stores WHERE company_id=? AND supabase_store_id=? COLLATE NOCASE').get(localCompanyId, invoice.storeExternalId) as { count: number };
+    if (store.count !== 1) throw new Error('Magazinul unei facturi din registrul separat nu mai este asociat companiei în VR Baker.');
+    verified.add(key);
+  }
+  return localCompanyId;
+}
+
+function prepareDeliveries(
+  db: Database.Database, vault: ProtectedRegistryVault, documentFileIds: ReadonlyMap<string, string>,
+  index: ReturnType<typeof publicationIndex>, assignments: ProtectedRegistryVault['assignments'],
+): ProtectedBillingDelivery[] {
   const identity = db.prepare('SELECT source_id FROM billing_publication_identity WHERE id=1').get() as { source_id: string } | undefined;
   if (!identity || !UUID.test(identity.source_id)) throw new Error('Identitatea Writer pentru publicare este invalidă.');
   const revision = protectedBillingRevision(vault);
   const deliveries: ProtectedBillingDelivery[] = [];
 
-  for (const assignment of [...vault.assignments].sort((a, b) => a.companyKey.localeCompare(b.companyKey))) {
+  for (const assignment of [...assignments].sort((a, b) => a.companyKey.localeCompare(b.companyKey))) {
     const companyExternalId = externalCompanyId(assignment.companyKey);
     if (!companyExternalId) continue; // A local-only company has no client account in VR Baker.
-    const companies = db.prepare('SELECT id FROM companies WHERE supabase_company_id=? COLLATE NOCASE').all(companyExternalId) as Array<{ id: number }>;
-    if (companies.length !== 1) throw new Error('Compania registrului separat nu are o asociere VR Baker unică.');
-    const localCompanyId = companies[0].id;
-    const invoices = vault.invoices
-      .filter((invoice) => invoice.companyKey === assignment.companyKey && !invoice.testDocument && invoice.transfer?.state !== 'committed')
+    const companyInvoices = index.invoices.get(assignment.companyKey) ?? [];
+    const localCompanyId = validateDestination(db, companyExternalId, companyInvoices);
+    const invoices = companyInvoices
+      .filter((invoice) => !invoice.testDocument && invoice.transfer?.state !== 'committed')
       .sort((a, b) => a.invoiceDate.localeCompare(b.invoiceDate) || a.reference.localeCompare(b.reference, 'en', { numeric: true }))
       .map((invoice) => {
-        if (!invoice.storeExternalId || !UUID.test(invoice.storeExternalId)) throw new Error('O factură din registrul separat nu are magazin VR Baker valid.');
-        const store = db.prepare('SELECT COUNT(*) AS count FROM stores WHERE company_id=? AND supabase_store_id=? COLLATE NOCASE').get(localCompanyId, invoice.storeExternalId) as { count: number };
-        if (store.count !== 1) throw new Error('Magazinul unei facturi din registrul separat nu mai este asociat companiei în VR Baker.');
         const total = moneyInPence(invoice.totalAmount);
         const paid = moneyInPence(invoice.paidAmount);
         const credited = moneyInPence(invoice.creditedAmount);
-        const applied = moneyInPence(appliedCredit(vault, invoice.id));
+        const applied = moneyInPence(index.applied.get(invoice.id) ?? 0);
         if (paid > total || credited > total || applied > total) throw new Error('Decontarea unei facturi din registrul separat este invalidă.');
         const cancelled = invoice.status === 'cancelled';
         const documentFileId = cancelled ? null : documentFileIds.get(invoice.id) || null;
@@ -200,7 +238,9 @@ export function prepareProtectedBillingDeliveries(
       });
     const normal = handoffInvoices(db,localCompanyId);
     // Do not publish half of an operation while SQLite still holds a prepared target.
-    if (vault.invoices.some(row => row.companyKey === assignment.companyKey && row.transfer?.state === 'committed' && !normal.some(target => Number(target.id) === row.transfer!.target?.invoiceId))) throw Error('Transferul facturii așteaptă finalizarea locală.');
+    const transferred = companyInvoices.filter(row => row.transfer?.state === 'committed');
+    const targets = new Set(normal.map(row => Number(row.id)));
+    if (transferred.some(row => !targets.has(row.transfer!.target?.invoiceId ?? NaN))) throw Error('Transferul facturii așteaptă finalizarea locală.');
     const localRevision = normal.length ? (db.prepare('SELECT revision FROM billing_publication_queue WHERE company_id=?').get(localCompanyId) as {revision:number}).revision : 0;
     let mergedRevision = revision;
     if (normal.length) {
@@ -210,9 +250,7 @@ export function prepareProtectedBillingDeliveries(
       db.prepare('INSERT INTO billing_merged_revisions VALUES(?,?,?,?) ON CONFLICT(company_id) DO UPDATE SET vault_revision=excluded.vault_revision,normal_revision=excluded.normal_revision,revision=excluded.revision').run(localCompanyId,revision,localRevision,mergedRevision);
     }
     const normalCredit = normal.length ? Number((db.prepare('SELECT COALESCE(SUM(balance),0) AS amount FROM company_issuer_credits WHERE company_id=?').get(localCompanyId) as {amount:number}).amount) : 0;
-    const credit = moneyInPence(normalCredit + vault.creditEntries
-      .filter((entry) => entry.companyKey === assignment.companyKey && !entry.testEntry)
-      .reduce((total, entry) => total + entry.availableAmount, 0));
+    const credit = moneyInPence(normalCredit + (index.credit.get(assignment.companyKey) ?? 0));
     deliveries.push({
       source_id: identity.source_id,
       company_id: companyExternalId,
@@ -220,7 +258,7 @@ export function prepareProtectedBillingDeliveries(
       credit,
       invoices: [...invoices, ...normal],
       deleted: [...normalInvoiceTombstones(db, localCompanyId, new Set(normal.map(row => row.id))),
-        ...vault.invoices.filter(row => row.companyKey===assignment.companyKey && row.transfer?.state==='committed').map(protectedBillingInvoiceId)],
+        ...transferred.map(protectedBillingInvoiceId)],
     });
   }
   return deliveries;
@@ -233,7 +271,16 @@ export async function publishProtectedBillingVault(
   documentFileIds: ReadonlyMap<string, string> = new Map(),
   options: ProtectedPublicationOptions = {},
 ) {
-  const deliveries = prepareProtectedBillingDeliveries(db, vault, documentFileIds);
+  if (vault.mode !== 'live') return { published: 0, skipped: true };
+  const index = publicationIndex(vault);
+  const deliveries = prepareDeliveries(db, vault, documentFileIds, index, vault.assignments);
+  const assigned = new Map<string, ProtectedRegistryVault['assignments'][number]>();
+  for (const assignment of vault.assignments) {
+    const id = externalCompanyId(assignment.companyKey);
+    if (!id) continue;
+    if (assigned.has(id)) throw Error('Compania registrului separat nu are o asociere VR Baker unică.');
+    assigned.set(id, assignment);
+  }
   if (!deliveries.length) return { published: 0, skipped: true };
   options.assertCurrent?.();
   const control = await client.request<{ sync_enabled: boolean; protocol_version?: number }>('billing.status');
@@ -246,8 +293,15 @@ export async function publishProtectedBillingVault(
     // Finish a company's atomic commit before yielding to a newer vault.
     if (options.shouldContinue && !options.shouldContinue()) return { published, skipped: true };
     if (options.prepareDocuments) {
-      const ids = await options.prepareDocuments(data.company_id);
-      data = prepareProtectedBillingDeliveries(db, vault, ids).find(row => row.company_id === data.company_id)!;
+      const assignment = assigned.get(data.company_id)!;
+      options.assertCurrent?.();
+      const companyInvoices = index.invoices.get(assignment.companyKey) ?? [];
+      // The status request or another company's upload may have yielded to a remapping.
+      validateDestination(db, data.company_id, companyInvoices);
+      const ids = await options.prepareDocuments(data.company_id, companyInvoices);
+      if (options.shouldContinue && !options.shouldContinue()) return { published, skipped: true };
+      options.assertCurrent?.();
+      [data] = prepareDeliveries(db, vault, ids, index, [assignment]);
       if (data.invoices.some(row => !row.cancelled && !row.drive_file_id)) throw new Error('PDF-ul destinat portalului nu este confirmat.');
     }
     if (options.shouldContinue && !options.shouldContinue()) return { published, skipped: true };

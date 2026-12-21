@@ -14,13 +14,13 @@ import type { InvoiceIssuerChangeInput, InvoiceIssuerChangeOptions } from '../..
 import { applyProtectedIssuerChange, protectedIssuerChangeBlock, protectedIssuerChangeReplay, validateProtectedIssuerChange } from './issuerChange.ts';
 import { applyProtectedInvoiceEdit, protectedInvoiceEditBlock, protectedInvoiceEditReplay, protectedInvoiceVersion, validateProtectedInvoiceEdit } from './invoiceEditing.ts';
 import type { ProtectedInvoiceEditInput } from '../../src/shared/protectedInvoiceEdit.ts';
-import { protectedInvoiceOutstanding } from './invoiceOutstanding.ts';
+import { protectedInvoiceOutstanding, portalOutstandingReader } from './invoiceOutstanding.ts';
 import { protectedStatementReport, validateProtectedStatement } from './statement.ts';
 import { generateStatementPdf } from '../reports/statementPdf.ts';
 import type { ProtectedStatementInput } from '../../src/shared/protectedStatement.ts';
 import { invoiceAmounts, invoiceBalanceRows, displayInvoices, displayApplications, displayBalances, displayNotes, invoiceListRows, protectedCreditDraft, viewerCompanies, protectedCompanyProfile } from './companyProfile.ts';
 import { protectedPaymentDisplay } from './paymentDisplay.ts';
-import { prepareTransferredPortalDocuments, prepareProtectedBillingDeliveries, publishProtectedBillingVault, protectedPublicationCompanyIds, queueNormalPublicationAfterProtected } from './billingPublication.ts';
+import { prepareTransferredPortalDocuments, publishProtectedBillingVault, protectedPublicationCompanyIds, queueNormalPublicationAfterProtected } from './billingPublication.ts';
 import { invoicePaymentTerms } from '../../src/shared/invoicePaymentTerms.ts';
 import { protectedRegistryOverview } from './overview.ts';
 import { applyAutomaticProtectedCredit } from './automaticCredit.ts';
@@ -214,9 +214,6 @@ async function publishProtectedBilling() {
       return loadVaultFromCloud(key);
     }));
     if (!latest || getDeviceRole() !== 'writer' || protectedOutbox.hasPending()) return;
-    // Validate every company/store association before creating client-facing
-    // document copies. A broken mapping must never place a PDF in the portal.
-    prepareProtectedBillingDeliveries(db, latest.vault);
     const client = createVrBakerClient();
     const clientScope = client.publicationScope();
     const outcome=await withPrivateCloudOperation(() => publishProtectedBillingVault(db, latest.vault, client, new Map(), {
@@ -232,15 +229,17 @@ async function publishProtectedBilling() {
       },
       shouldContinue: () => generation===protectedFinancialGeneration && db===connection && getDeviceRole()==='writer'
         && protectedCloudAccountScope()===latest.cloudScope && !protectedOutbox.hasPending(),
-      prepareDocuments: async companyId => {
+      prepareDocuments: async (companyId, invoices) => {
         await prepareTransferredPortalDocuments(connection, companyId, uploadInvoicePdf, () => {
           assertWriter();
           if (db!==connection || !connection.open || protectedCloudAccountScope()!==latest.cloudScope || confirmationGeneration!==protectedConfirmationGeneration || createVrBakerClient().publicationScope()!==clientScope) throw Error('Destinația sincronizării s-a schimbat.');
         });
         const ids = new Map<string,string>();
-        for (const invoice of latest.vault.invoices) {
-          if (invoice.testDocument || invoice.status==='cancelled' || invoice.companyKey!==`vrbaker:${companyId}`) continue;
-          ids.set(invoice.id, await uploadProtectedClientInvoicePdf(invoice, latest.vault, latest.cloudScope));
+        const outstanding = portalOutstandingReader(latest.vault, invoices);
+        for (const invoice of invoices) {
+          if (invoice.companyKey.toLowerCase() !== `vrbaker:${companyId}`) throw Error('Asociere client invalidă.');
+          if (invoice.testDocument || invoice.status==='cancelled' || invoice.transfer?.state==='committed') continue;
+          ids.set(invoice.id, await uploadProtectedClientInvoicePdf(invoice, latest.vault, latest.cloudScope, outstanding(invoice)));
         }
         return ids;
       },
@@ -1413,7 +1412,7 @@ function createProtectedInvoiceRecord(input: {
   };
 }
 
-function renderProtectedInvoicePdf(invoice: ProtectedInvoice, vault: ProtectedRegistryVault) {
+function renderProtectedInvoicePdf(invoice: ProtectedInvoice, vault: ProtectedRegistryVault, accountOutstanding = protectedInvoiceOutstanding(vault, invoice)) {
   const snapshot = invoice.issuerSnapshot as any;
   const buffer = generateInvoicePDF(
     {
@@ -1441,7 +1440,7 @@ function renderProtectedInvoicePdf(invoice: ProtectedInvoice, vault: ProtectedRe
       },
       items: invoice.items.map((item) => ({ productName: item.productName, name_ro: item.productNameRo || undefined, unit: item.unit, quantity: item.quantity, unitPrice: item.unitPrice, totalPrice: item.totalPrice })),
       totalAmount: invoice.totalAmount,
-      accountOutstanding: protectedInvoiceOutstanding(vault, invoice),
+      accountOutstanding,
     },
   );
   return buffer;
@@ -1456,10 +1455,10 @@ async function uploadProtectedInvoicePdf(invoice: ProtectedInvoice, vault: Prote
   return { filename, folder: folderNames.join('/') };
 }
 
-async function uploadProtectedClientInvoicePdf(invoice: ProtectedInvoice, vault: ProtectedRegistryVault, accountScope?: string) {
+async function uploadProtectedClientInvoicePdf(invoice: ProtectedInvoice, vault: ProtectedRegistryVault, accountScope: string | undefined, outstanding: ReturnType<typeof protectedInvoiceOutstanding>) {
   assertWriter();
   if (invoice.testDocument || invoice.status === 'cancelled') throw new Error('Factura nu poate fi publicată în portal.');
-  const buffer = renderProtectedInvoicePdf(invoice, vault);
+  const buffer = renderProtectedInvoicePdf(invoice, vault, outstanding);
   const filename = `Invoice_${invoice.reference}.pdf`;
   const result = await writeVerifiedPrivateCloudFile({
     folderNames: normalCloudDocumentFolders(invoice.companyName, 'Facturi'),
@@ -2419,14 +2418,27 @@ export async function exportProtectedRegistryMonth(webContentsId: number, monthI
     const issuerPayments = payments.filter((payment) => payment.issuerCode === issuerCode && !payment.reversedAt);
     return [issuerCode === 'goodness' ? 'THE GOODNESS BAKER LTD' : 'VATRA ROMANEASCA LTD', issuerInvoices.reduce((sum, row) => sum + row.totalAmount, 0), issuerNotes.reduce((sum, row) => sum + row.totalAmount, 0), issuerPayments.reduce((sum, row) => sum + row.amount, 0), issuerCode === 'goodness' ? 'VAT 0%' : 'Not VAT registered'];
   });
+  const amounts = invoiceAmounts(session.vault);
+  const references = new Map<string, string>();
+  const historical = new Map<string, string>();
+  const names = new Map<string, string>();
+  for (const row of session.vault.assignments) {
+    if (!names.has(row.companyKey)) names.set(row.companyKey, row.companyName);
+  }
+  // Credits and receipts may reference invoices outside the exported month.
+  for (const row of session.vault.invoices) {
+    if (!references.has(row.id)) references.set(row.id, row.reference);
+    if (!historical.has(row.companyKey)) historical.set(row.companyKey, row.companyName);
+  }
+  const creditName = (key: string) => names.get(key) || historical.get(key) || 'Companie istorică';
   addSheet('Sumar', ['Emitent', 'Facturat brut', 'Creditat', 'Încasat', 'Tratament VAT'], summaryRows);
-  addSheet('Facturi', ['Referință', 'Data', 'Emitent', 'Client', 'Magazin', 'Total', 'Plătit cash', 'Creditat', 'Credit aplicat', 'Rest', 'Status', 'Test'], invoices.map((invoice) => { const applied = activeCreditApplied(session.vault, invoice.id); return [invoice.reference, invoice.invoiceDate, invoice.issuerCode, invoice.companyName, invoice.storeName, invoice.totalAmount, invoice.paidAmount, invoice.creditedAmount, applied, Math.max(0, invoice.totalAmount - invoice.paidAmount - invoice.creditedAmount - applied), invoice.status, invoice.testDocument ? 'DA' : 'NU']; }));
+  addSheet('Facturi', ['Referință', 'Data', 'Emitent', 'Client', 'Magazin', 'Total', 'Plătit cash', 'Creditat', 'Credit aplicat', 'Rest', 'Status', 'Test'], invoices.map((invoice) => { const applied = amounts(invoice).appliedCredit; return [invoice.reference, invoice.invoiceDate, invoice.issuerCode, invoice.companyName, invoice.storeName, invoice.totalAmount, invoice.paidAmount, invoice.creditedAmount, applied, Math.max(0, invoice.totalAmount - invoice.paidAmount - invoice.creditedAmount - applied), invoice.status, invoice.testDocument ? 'DA' : 'NU']; }));
   addSheet('Poziții facturi', ['Factură', 'Produs EN', 'Produs RO', 'Unitate', 'Cantitate', 'Preț unitar', 'Total'], invoices.flatMap((invoice) => invoice.items.map((item) => [invoice.reference, item.productName, item.productNameRo, item.unit, item.quantity, item.unitPrice, item.totalPrice])));
-  addSheet('Credit Notes', ['Referință', 'Data', 'Emitent', 'Client', 'Facturi sursă', 'Motiv', 'Total', 'Status', 'Test'], creditNotes.map((note) => [note.reference, note.issueDate, note.issuerCode, note.companyName, note.sourceInvoiceIds.map((id) => session.vault.invoices.find((row) => row.id === id)?.reference).filter(Boolean).join(', '), note.reason, note.totalAmount, note.status, note.testDocument ? 'DA' : 'NU']));
-  addSheet('Încasări', ['Data', 'Companie', 'Emitent', 'Factură', 'Metodă', 'Sumă', 'Stare'], payments.map((payment) => [payment.paymentDate, session.vault.assignments.find((row) => row.companyKey === payment.companyKey)?.companyName || payment.companyKey, payment.issuerCode, session.vault.invoices.find((row) => row.id === payment.invoiceId)?.reference || 'Credit disponibil', payment.method, payment.amount, payment.reversedAt ? 'Reversată' : 'Activă']));
-  addSheet('Credite', ['Companie', 'Emitent', 'Tip sursă', 'Sursă', 'Valoare inițială', 'Disponibil', 'Creat'], session.vault.creditEntries.map((entry) => [session.vault.assignments.find((assignment) => assignment.companyKey === entry.companyKey)?.companyName || session.vault.invoices.find((invoice) => invoice.companyKey === entry.companyKey)?.companyName || 'Companie istorică', entry.issuerCode, entry.sourceType, entry.sourceType === 'issuer_transfer' ? 'Transfer Goodness' : entry.sourceType === 'payment_overpayment' ? 'Încasare / avans' : 'Surplus Credit Note', entry.originalAmount, entry.availableAmount, entry.createdAt]));
-  addSheet('Aplicări credit', ['Companie', 'Emitent', 'Factură', 'Sumă', 'Motiv', 'Creat', 'Reversat'], session.vault.creditApplications.map((entry) => [session.vault.assignments.find((assignment) => assignment.companyKey === entry.companyKey)?.companyName || session.vault.invoices.find((invoice) => invoice.companyKey === entry.companyKey)?.companyName || 'Companie istorică', entry.issuerCode, session.vault.invoices.find((invoice) => invoice.id === entry.invoiceId)?.reference || '-', entry.amount, entry.reason, entry.createdAt, entry.reversedAt || '']));
-  addSheet('Restanțe', ['Factură', 'Companie', 'Emitent', 'Rest'], invoices.filter((invoice) => invoice.status !== 'cancelled').map((invoice) => [invoice.reference, invoice.companyName, invoice.issuerCode, Math.max(0, invoice.totalAmount - invoice.paidAmount - invoice.creditedAmount - activeCreditApplied(session.vault, invoice.id))]).filter((row) => Number(row[3]) > 0.005));
+  addSheet('Credit Notes', ['Referință', 'Data', 'Emitent', 'Client', 'Facturi sursă', 'Motiv', 'Total', 'Status', 'Test'], creditNotes.map((note) => [note.reference, note.issueDate, note.issuerCode, note.companyName, note.sourceInvoiceIds.map((id) => references.get(id)).filter(Boolean).join(', '), note.reason, note.totalAmount, note.status, note.testDocument ? 'DA' : 'NU']));
+  addSheet('Încasări', ['Data', 'Companie', 'Emitent', 'Factură', 'Metodă', 'Sumă', 'Stare'], payments.map((payment) => [payment.paymentDate, names.get(payment.companyKey) || payment.companyKey, payment.issuerCode, (payment.invoiceId === null ? null : references.get(payment.invoiceId)) || 'Credit disponibil', payment.method, payment.amount, payment.reversedAt ? 'Reversată' : 'Activă']));
+  addSheet('Credite', ['Companie', 'Emitent', 'Tip sursă', 'Sursă', 'Valoare inițială', 'Disponibil', 'Creat'], session.vault.creditEntries.map((entry) => [creditName(entry.companyKey), entry.issuerCode, entry.sourceType, entry.sourceType === 'issuer_transfer' ? 'Transfer Goodness' : entry.sourceType === 'payment_overpayment' ? 'Încasare / avans' : 'Surplus Credit Note', entry.originalAmount, entry.availableAmount, entry.createdAt]));
+  addSheet('Aplicări credit', ['Companie', 'Emitent', 'Factură', 'Sumă', 'Motiv', 'Creat', 'Reversat'], session.vault.creditApplications.map((entry) => [creditName(entry.companyKey), entry.issuerCode, references.get(entry.invoiceId) || '-', entry.amount, entry.reason, entry.createdAt, entry.reversedAt || '']));
+  addSheet('Restanțe', ['Factură', 'Companie', 'Emitent', 'Rest'], invoices.filter((invoice) => invoice.status !== 'cancelled').map((invoice) => [invoice.reference, invoice.companyName, invoice.issuerCode, Math.max(0, invoice.totalAmount - invoice.paidAmount - invoice.creditedAmount - amounts(invoice).appliedCredit)]).filter((row) => Number(row[3]) > 0.005));
   const excel = new Uint8Array(await workbook.xlsx.writeBuffer());
   const folder = ['Duplicat', 'Exporturi', month];
   const excelName = `Registru_separat_${month}.xlsx`;

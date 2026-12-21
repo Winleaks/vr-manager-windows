@@ -312,3 +312,52 @@ test('a destination switch after commit cannot persist confirmation for the prev
  }} as any,f.ids,{receipts,assertCurrent:()=>{if(!allowed)throw Error('Destination changed');}}),/Destination changed/);
  assert.equal(receipts.has(prepareProtectedBillingDeliveries(f.db,f.vault,f.ids)[0]),false);
 });
+
+test('portal checks stores by company and refreshes only its own delivery after PDF preparation', async t => {
+  const { db, vault, invoice } = fixture();
+  t.after(() => db.close());
+  for (let n = 2; n <= 10; n++) {
+    const id = String(n).padStart(8, '0') + company.slice(8);
+    db.prepare('INSERT INTO companies VALUES(?,?)').run(n, id);
+    db.prepare('INSERT INTO stores VALUES(?,?,?)').run(n, n, store);
+    vault.assignments.push({ ...vault.assignments[0], companyKey: 'vrbaker:' + id, localCompanyId: n });
+    for (let j = 0; j < 10; j++) {
+      vault.invoices.push({ ...invoice, id: n + '-' + j, companyKey: 'vrbaker:' + id, companyId: n, sequenceNumber: n * 100 + j });
+    }
+  }
+  const ids = new Map(vault.invoices.map(row => [row.id, 'verified_test_file']));
+  const expected = prepareProtectedBillingDeliveries(db, vault, ids);
+  const staged: unknown[] = [];
+  const prepare = t.mock.method(db, 'prepare');
+  await publishProtectedBillingVault(db, vault, { request: async (action: string, payload: any) => {
+    if (action === 'billing.stage') {
+      const { part: _part, parts: _parts, ...data } = payload;
+      staged.push(data);
+    }
+    return action === 'billing.status' ? { sync_enabled: true, protocol_version: 2 } : true;
+  }} as any, new Map(), { prepareDocuments: async (id, rows) => {
+    assert.ok(rows.length && rows.every(row => row.companyKey === 'vrbaker:' + id));
+    return ids;
+  }});
+  assert.deepEqual(staged, expected);
+  assert.equal(prepare.mock.calls.filter(call => String(call.arguments[0]).includes('COUNT(*) AS count FROM stores')).length, 30);
+});
+
+test('a changed store mapping blocks PDF preparation or staging after a network wait', async t => {
+  for (const phase of ['status', 'documents']) {
+    const { db, vault, invoice } = fixture();
+    t.after(() => db.close());
+    const calls: string[] = [];
+    const unlink = () => db.exec('UPDATE stores SET supabase_store_id=NULL');
+    await assert.rejects(publishProtectedBillingVault(db, vault, { request: async (action: string) => {
+      calls.push(action);
+      if (phase === 'status') unlink();
+      return { sync_enabled: true, protocol_version: 2 };
+    }} as any, new Map(), { prepareDocuments: async () => {
+      calls.push('documents');
+      unlink();
+      return new Map([[invoice.id, 'verified_test_file']]);
+    }}), /Magazinul/);
+    assert.deepEqual(calls, phase === 'status' ? ['billing.status'] : ['billing.status', 'documents']);
+  }
+});

@@ -46,3 +46,19 @@ test('store matching uses stable identifiers, never names or two missing IDs', (
   const paid = invoice('paid', { paidAmount: 100 });
   assert.deepEqual(protectedInvoiceOutstanding(vault([paid]), paid), { total: 0, rows: [] });
 });
+
+test('portal PDF balances match individual reads and expire with the snapshot', async () => {
+  const { portalOutstandingReader } = await import('../protectedRegistry/invoiceOutstanding.ts');
+  const rows = [invoice('1'), invoice('2'), invoice('3', {storeExternalId:null}),
+    invoice('4', {storeExternalId:'store-b'}), invoice('5', {issuerCode:'goodness'}),
+    invoice('6', {storeExternalId:null,storeId:null}), invoice('7', {storeExternalId:null,storeId:null}),
+    invoice('8', {status:'cancelled'}), invoice('9', {testDocument:true})];
+  const source = vault(rows, [{invoiceId:'1', amount:2.25}, {invoiceId:'2', amount:3, reversedAt:'date'}]);
+  const read = portalOutstandingReader(source, rows);
+  for (const row of rows) assert.deepEqual(read(row), protectedInvoiceOutstanding(source, row));
+  assert.equal(read(rows[0]), read(rows[1]));
+  const latest = structuredClone(source);
+  latest.invoices[0].paidAmount = 9;
+  const updated = portalOutstandingReader(latest, latest.invoices);
+  assert.equal(updated(latest.invoices[0]).total, read(rows[0]).total - 9);
+});
