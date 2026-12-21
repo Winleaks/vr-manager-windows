@@ -118,7 +118,7 @@ export function registerProtectedRegistryHandlers() {
   handleTrustedIpc('protectedRegistry:recordPayment', (event, data) => recordProtectedPayment(event.sender.id, data, data?.operationId));
   handleTrustedIpc('protectedRegistry:getPayments', (event) => listProtectedPayments(event.sender.id));
   handleTrustedIpc('protectedRegistry:reversePayment', (event, data) => reverseProtectedPayment(event.sender.id, data?.id, data?.reason, data?.operationId));
-  handleTrustedIpc('protectedRegistry:getCreditNoteDraft', (event, companyId) => getProtectedCreditNoteDraft(event.sender.id, companyId));
+  handleTrustedIpc('protectedRegistry:getCreditNoteDraft', (event, companyId, key) => getProtectedCreditNoteDraft(event.sender.id, companyId, key));
   handleTrustedIpc('protectedRegistry:createCreditNote', (event, data) => createProtectedCreditNote(event.sender.id, data, data?.operationId));
   handleTrustedIpc('protectedRegistry:getCreditNotes', (event) => listProtectedCreditNotes(event.sender.id));
   handleTrustedIpc('protectedRegistry:cancelCreditNote', (event, data) => cancelProtectedCreditNote(event.sender.id, data?.id, data?.reason, data?.acknowledgeAccountingRisk, data?.operationId));

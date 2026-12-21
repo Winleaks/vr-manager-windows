@@ -67,6 +67,7 @@ export function BillingClients() {
   const [listVersion, setListVersion] = useState(0);
   const [loadedVersion, setLoadedVersion] = useState(-1);
   const loading = loadedVersion !== listVersion;
+  const [listError, setListError] = useState('');
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState('');
   const [syncError, setSyncError] = useState(false);
@@ -141,13 +142,13 @@ export function BillingClients() {
   useEffect(() => {
     if (selectedCompanyId || !loading) return;
     let current = true;
+    setListError('');
     api.billing.getAllCompaniesAndStores().then(data => {
       if (current) setCompanies(data || []);
     }).catch(error => {
       if (!current) return;
       setCompanies([]);
-      setSyncError(true);
-      setSyncNotice(error instanceof Error ? error.message : 'Companiile nu pot fi încărcate.');
+      setListError(error instanceof Error && error.message ? error.message : 'Companiile nu pot fi încărcate.');
     }).finally(() => {
       if (current) setLoadedVersion(listVersion);
     });
@@ -1039,6 +1040,13 @@ export function BillingClients() {
         <div className="flex justify-center items-center h-64 text-indigo-600 gap-3">
           <Loader2 className="animate-spin" size={32} />
           <span className="font-semibold text-slate-600">Se încarcă companiile...</span>
+        </div>
+      ) : listError ? (
+        <div role="alert" className="rounded-xl bg-rose-50 p-4 text-rose-800">
+          {listError}
+          <button type="button" className="ml-3 underline" onClick={() => setListVersion(value => value + 1)}>
+            Reîncarcă lista și soldurile
+          </button>
         </div>
       ) : filteredCompanies.length === 0 ? (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-12 text-center">

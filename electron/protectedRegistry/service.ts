@@ -18,7 +18,7 @@ import { protectedInvoiceOutstanding } from './invoiceOutstanding.ts';
 import { protectedStatementReport, validateProtectedStatement } from './statement.ts';
 import { generateStatementPdf } from '../reports/statementPdf.ts';
 import type { ProtectedStatementInput } from '../../src/shared/protectedStatement.ts';
-import { displayInvoices, displayApplications, displayBalances, displayNotes, protectedCompanyProfile } from './companyProfile.ts';
+import { displayInvoices, displayApplications, displayBalances, displayNotes, profileDocuments, protectedCompanyProfile } from './companyProfile.ts';
 import { protectedPaymentDisplay } from './paymentDisplay.ts';
 import { prepareTransferredPortalDocuments, prepareProtectedBillingDeliveries, publishProtectedBillingVault, protectedPublicationCompanyIds, queueNormalPublicationAfterProtected } from './billingPublication.ts';
 import { invoicePaymentTerms } from '../../src/shared/invoicePaymentTerms.ts';
@@ -2077,9 +2077,12 @@ function applyProtectedStockReturns(note: ProtectedCreditNote, reverse = false) 
   })();
 }
 
-export async function getProtectedCreditNoteDraft(webContentsId: number, companyId?: number) {
+export async function getProtectedCreditNoteDraft(webContentsId: number, companyId?: number, key?: string) {
   const session = await freshSession(webContentsId);
-  return session.vault.invoices.filter((invoice) => (companyId === undefined || invoice.companyId === companyId) && invoice.status !== 'cancelled' && invoice.creditedAmount < invoice.totalAmount - 0.005).map((invoice) => ({
+  const invoices = companyId !== undefined && key
+    ? profileDocuments(session.vault.invoices, session.vault, companyId, key)
+    : session.vault.invoices;
+  return invoices.filter((invoice) => (companyId === undefined || invoice.companyId === companyId) && invoice.status !== 'cancelled' && invoice.creditedAmount < invoice.totalAmount - 0.005).map((invoice) => ({
     ...invoice,
     creditApplied: activeCreditApplied(session.vault, invoice.id),
     outstanding: Math.max(0, invoice.totalAmount - invoice.paidAmount - invoice.creditedAmount - activeCreditApplied(session.vault, invoice.id)),

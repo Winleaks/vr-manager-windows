@@ -40,3 +40,15 @@ test('invalid balances fail visibly instead of appearing as zero', () => {
     assert.throws(() => orderProtectedCompanies([], [{ companyKey: 'key', status: 'partial', outstanding: outstanding as number }]), /Soldurile/);
   }
 });
+
+test('only orphaned local history follows a linked client, even if a different external id has the same local number', () => {
+  const company = { id: 1, companyKey: 'vrbaker:a', name: 'A', assigned: true };
+  const invoices = [
+    { companyId: 1, companyKey: 'local:1', status: 'partial', outstanding: 3.2 },
+    { companyId: 8, companyKey: 'vrbaker:a', status: 'partial', outstanding: 10 },
+    { companyId: 1, companyKey: 'vrbaker:b', status: 'partial', outstanding: 70 },
+  ];
+  assert.equal(orderProtectedCompanies([company], invoices)[0].outstanding, 13.2);
+  const local = { ...company, name: 'Local', companyKey: 'local:1', assigned: false };
+  assert.deepEqual(orderProtectedCompanies([company, local], invoices).map(row => row.outstanding), [10, 3.2]);
+});

@@ -492,3 +492,26 @@ test('cached client list, profile and ledger agree after partial payment, settle
     assert.equal(db.pragma('integrity_check',{simple:true}),'ok');
   } finally {db.close();}
 });
+
+test('one payment split across invoices and an advance invalidates every cached balance', () => {
+  const {db,repo}=fixture();
+  try {
+    visibility.replaceNormalBillingVisibility(db,[2]);
+    db.exec(`INSERT INTO invoices(id,store_id,invoice_number,invoice_date,total_amount,paid_amount,status)
+      VALUES(3,1,'SPLIT-3','2026-09-21',30.55,0,'unpaid');
+      INSERT INTO invoice_identities(invoice_id,issuer_id,series,sequence_number,reference,issuer_snapshot_json)
+      VALUES(3,1,'TEST',3,'SPLIT-3','{}')`);
+    assert.equal(repo.getAllCompaniesAndStores()[0].unpaidTotal,100.55);
+    repo.recordCompanyPayment({companyId:1,issuerId:1,invoiceId:3,amount:104.75,paymentDate:'2026-09-22',method:'cash'});
+    const profile=repo.getCompanyProfileDetails(1);
+    assert.deepEqual(Array.from(profile.invoices,(row:any)=>row.outstanding),[0,0]);
+    assert.equal(profile.stats.totalUnpaid,0);
+    assert.equal(profile.company.credit_balance,4.2);
+    assert.equal(profile.payments.filter((p:any)=>p.payment_date==='2026-09-22').length,3);
+    const [listed]=repo.getAllCompaniesAndStores();
+    assert.equal(listed.unpaidTotal,0);
+    assert.equal(listed.credit_balance,4.2);
+    assert.equal(repo.getCompanyProfileDetails(2),null);
+    assert.equal(db.pragma('integrity_check',{simple:true}),'ok');
+  } finally {db.close();}
+});

@@ -38,3 +38,25 @@ test('protected profile keeps historical invoices, separates issuers and reflect
   assert.equal(read().invoices[0].outstanding, 10);
   assert.equal(read().payments.filter(row => !row.reversedAt).length, 1);
 });
+
+test('a synchronized client keeps its balance when another client reuses the old local id', () => {
+  const vault = createEmptyProtectedVault();
+  for (const [key, oldId, total] of [['vrbaker:a', 8, 25], ['vrbaker:b', 1, 100]] as const) {
+    const row = { companyKey: key, companyId: oldId, issuerCode: 'goodness', companyName: key };
+    vault.assignments.push({ ...row, localCompanyId: oldId, assignedAt: '' });
+    vault.invoices.push({ ...row, id: key, totalAmount: total, paidAmount: 5, creditedAmount: 0, invoiceDate: '' } as any);
+    vault.payments.push({ ...row, invoiceId: key, amount: 5, createdAt: '', paymentDate: '' } as any);
+    vault.creditEntries.push({ ...row, availableAmount: total / 10 } as any);
+    vault.creditNotes.push({ ...row, issueDate: '' } as any);
+    vault.creditApplications.push({ ...row, invoiceId: key, amount: 3, createdAt: '' } as any);
+  }
+  const before = structuredClone(vault);
+  const profile = protectedCompanyProfile(vault, 1, 'vrbaker:a');
+  for (const rows of Object.values(profile)) assert.deepEqual(rows.map(row => row.companyKey), ['vrbaker:a']);
+  assert.equal(profile.invoices[0].outstanding, 17);
+  assert.equal(profile.invoices[0].companyId, 1);
+  assert.equal(profile.payments[0].companyId, 1);
+  assert.equal(profile.balances[0].available, 2.5);
+  assert.equal(profile.balances[0].companyId, 1);
+  assert.deepEqual(vault, before);
+});

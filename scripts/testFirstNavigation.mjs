@@ -184,7 +184,10 @@ try {
   const api=window.desktopApi.billing,company={id:1,name:'Test Company',issuer_id:1};
   window.receipts=[];
   let paid=0;
-  api.getAllCompaniesAndStores=async()=>[{...company,stores:[],unpaidTotal:50-paid,unpaidInvoicesCount:paid<50?1:0}];
+  api.getAllCompaniesAndStores=async()=>{
+   if(window.failListOnce){window.failListOnce=false;throw Error('List read failed');}
+   return [{...company,stores:[],unpaidTotal:50-paid,unpaidInvoicesCount:paid<50?1:0}];
+  };
   api.getCompanyProfile=async()=>{
    if(window.holdBalance)await new Promise(resolve=>{window.releaseBalance=resolve;});
    if(window.failBalance)throw Error('Balance read failed');
@@ -217,9 +220,12 @@ try {
  await card.click();
  await takePayment.click();
  assert.equal(await page.getByPlaceholder('0.00').inputValue(),'37.75');
- await page.evaluate(()=>window.failBalance=true);
+ await page.evaluate(()=>{window.failBalance=true;window.failListOnce=true;});
  await confirm.click();
  await page.getByText(/Operațiunea a fost salvată. Redeschide fișa/).waitFor();
+ await page.getByText(/List read failed/).waitFor();
+ assert.equal(await page.getByText('Nicio companie găsită').count(),0);
+ await page.getByRole('button',{name:'Reîncarcă lista și soldurile'}).click();
  await page.getByText('Fără restanțe',{exact:true}).waitFor();
  await page.evaluate(()=>window.failBalance=false);
  await card.click();

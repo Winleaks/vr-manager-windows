@@ -363,6 +363,39 @@ if (serveOnly) {
     await page.getByRole('button', { name: 'Deschide profilul Other Company', exact: true }).click();
     await page.getByText('#OTHER-2', { exact: true }).waitFor();
     assert.equal(await page.getByText('#TEST-P1', { exact: true }).count(), 0);
+    await open('protected');
+    await protectedClients.click();
+    await profileButton.click();
+    await page.getByRole('button', { name: 'Înregistrează plata', exact: true }).click();
+    const receiptAmount = page.getByLabel('Suma încasării în GBP');
+    assert.equal(await receiptAmount.inputValue(), '15.00');
+    await page.evaluate(() => {
+      const api = window.desktopApi.protectedRegistry;
+      const read = api.getCompanyProfile;
+      api.applyCredit = async ({ invoiceId, amount }) => {
+        if (invoiceId !== 'fixture-invoice' || amount !== 5) throw Error('Incorrect credit');
+        api.getCompanyProfile = async (...args) => {
+          const snapshot = structuredClone(await read(...args));
+          snapshot.invoices[0].outstanding = 10;
+          snapshot.balances[0].available = 0;
+          return snapshot;
+        };
+      };
+    });
+    await page.locator('.protected-payment-credit select').selectOption('fixture-invoice');
+    await page.getByRole('button', { name: 'Aplică credit', exact: true }).click();
+    const creditDialog = page.getByRole('dialog', { name: 'Aplică credit' });
+    await creditDialog.getByLabel('Suma').fill('5');
+    await creditDialog.getByLabel('Motivul aplicării').fill('Test');
+    await creditDialog.getByRole('button', { name: 'Confirmă' }).click();
+    await totals.getByText('£0.00', { exact: true }).waitFor();
+    assert.equal(await receiptAmount.inputValue(), '10.00', 'credit reduces the automatic receipt amount');
+    const paymentIssuer = page.locator('select[aria-label="Societate emitentă"]');
+    await paymentIssuer.selectOption('vatra');
+    assert.equal(await receiptAmount.inputValue(), '');
+    await paymentIssuer.selectOption('goodness');
+    assert.equal(await receiptAmount.inputValue(), '10.00');
+    console.log('PASS protected receipt follows current invoice after credit and issuer switch');
     console.log('PASS protected payment recipients, keyboard profile navigation, scoped invoices/credit notes/payments, credit and stores');
 
     await open('protected', '&role=viewer&activation=1');
