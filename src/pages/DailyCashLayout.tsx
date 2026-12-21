@@ -103,7 +103,7 @@ function DailyCashSidebar() {
   const addSaleItem = () => {
     const quantity = Number(currentSaleItem.quantity);
     const unitPrice = Number(currentSaleItem.unit_price);
-    if (!currentSaleItem.finished_product_id || !Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(unitPrice) || unitPrice <= 0) {
+    if (!products.some(p => String(p.id) === currentSaleItem.finished_product_id) || !Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(unitPrice) || unitPrice <= 0) {
       setSaleError('Selectează produsul și introdu o cantitate și un preț mai mari decât zero.');
       return;
     }
@@ -134,6 +134,15 @@ function DailyCashSidebar() {
 
   const handleSaleSubmit = async () => {
     if (!catalog) return;
+    // A retained draft may reference rows deactivated since the previous opening.
+    if (saleData.items.some(item => !products.some(p => p.id === item.finished_product_id))) {
+      setSaleError('Un produs nu mai este disponibil. Elimină produsul din bon înainte de încasare.');
+      return;
+    }
+    if (saleData.reference_id && !employees.some(e => String(e.id) === saleData.reference_id)) {
+      setSaleError('Angajatul nu mai este disponibil. Selectează din nou destinatarul.');
+      return;
+    }
     if (saleData.items.length === 0) {
       setSaleError('Adaugă cel puțin un produs pe bon.');
       return;
@@ -379,6 +388,8 @@ function DailyCashSidebar() {
                         onChange={e => setSaleData({...saleData, reference_id: e.target.value, reference_name: ''})}
                       >
                         <option value="">-- Nu e angajat --</option>
+                        {saleData.reference_id && !employees.some(e => String(e.id) === saleData.reference_id) &&
+                          <option disabled value={saleData.reference_id}>Angajat indisponibil</option>}
                         {employees.map(emp => <option key={emp.id} value={emp.id}>{emp.name}</option>)}
                       </select>
                     </div>
@@ -416,6 +427,8 @@ function DailyCashSidebar() {
                         }}
                       >
                         <option value="">-- Alege Produs --</option>
+                        {currentSaleItem.finished_product_id && !products.some(p => String(p.id) === currentSaleItem.finished_product_id) &&
+                          <option disabled value={currentSaleItem.finished_product_id}>Produs indisponibil</option>}
                         {products.map(p => (
                           <option key={p.id} value={p.id}>{p.name} (Stoc: {p.current_stock?.toFixed(2) || 0} {p.production_unit})</option>
                         ))}
@@ -464,7 +477,7 @@ function DailyCashSidebar() {
                         return (
                           <div key={idx} className="flex justify-between items-center text-sm group">
                             <div>
-                              <div className="font-medium text-slate-800">{prod?.name || 'Necunoscut'}</div>
+                              <div className="font-medium text-slate-800">{prod?.name || 'Produs indisponibil'}</div>
                               <div className="text-xs text-slate-500">{item.quantity} x {item.unit_price.toFixed(2)} £</div>
                             </div>
                             <div className="flex items-center gap-2">

@@ -243,12 +243,21 @@ if (serveOnly) {
       await page.getByRole('button', { name: 'Emite Credit Note', exact: true }).click();
       assert.equal(await page.evaluate(() => window.__inputTest.calls.length), 0);
       await edit(price, '1.75');
+      if (suffix) await page.evaluate(() => {
+        window.desktopApi.billing.prepareCreditNotePdf = async () => { throw Error('PDF offline'); };
+      });
       await page.getByRole('button', { name: 'Emite Credit Note', exact: true }).click();
       await page.waitForFunction(() => window.__inputTest.calls.length === 1);
       const payload = await page.evaluate(() => window.__inputTest.calls[0]);
       assert.equal(payload.items[0].quantity, 3.125);
       assert.equal(payload.items[0].unitAmount, 1.75);
+      await quantity.waitFor({ state: 'hidden', timeout: 2500 });
+      if (suffix) await page.getByText(/TEST-CN1 a fost emis financiar/).waitFor();
     }
+    await open('credit', '#/facturare/credit-notes?invoice=9999');
+    await page.getByRole('alert').filter({ hasText: 'Factura selectată nu mai este eligibilă' }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Emite Credit Note' }).count(), 0);
+    assert.equal(await page.evaluate(() => window.__inputTest.calls.length), 0);
     console.log('PASS normal Credit Notes from both entry paths; blank validation; exact edited submit payload');
 
     await open('credit', '&role=viewer');

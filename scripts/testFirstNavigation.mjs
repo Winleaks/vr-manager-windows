@@ -163,6 +163,63 @@ try {
  await sale.click();
  await product.waitFor();
  assert.deepEqual(await page.evaluate(()=>window.calls),['products','employees','products','employees']);
+ // Draft ids can become inactive while the sale is closed.
+ await product.selectOption('7');
+ await page.locator('select').filter({hasText:'Test employee'}).selectOption('4');
+ await line.locator('input').first().fill('1');
+ await line.locator('button').click();
+ const closeSale=page.getByRole('button',{name:'×',exact:true});
+ await closeSale.click();
+ await page.evaluate(()=>{
+  window.desktopApi.employees.getAll=async()=>[];
+  window.desktopApi.finishedProducts.getAll=async()=>[];
+ });
+ await sale.click();
+ await product.waitFor();
+ await page.getByText('Încasează (Cash)').click();
+ assert.equal(await page.evaluate(()=>window.writes.length),2);
+ await page.getByRole('alert').filter({hasText:'disponibil'}).waitFor();
+ await closeSale.click();
+ // Out-of-order responses cannot replace a newer catalog.
+ await page.evaluate(()=>{
+  window.desktopApi.finishedProducts.getAll=()=>new Promise(resolve=>{window.resolveOld=resolve;});
+ });
+ await sale.click();
+ await page.getByText('Se încarcă produsele și angajații…').waitFor();
+ await closeSale.click();
+ await page.evaluate(()=>{
+  window.desktopApi.finishedProducts.getAll=async()=>[{id:7,name:'Fresh',is_active:1}];
+ });
+ await sale.click();
+ await product.waitFor();
+ await page.evaluate(async()=>{
+  window.resolveOld([]);
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+ });
+ assert.match(await product.innerText(),/Fresh/);
+ await page.getByText('Încasează (Cash)').click();
+ await page.getByRole('alert').filter({hasText:'Angajatul'}).waitFor();
+ assert.equal(await page.evaluate(()=>window.writes.length),2);
+ const employee=page.locator('select').filter({hasText:'Angajat indisponibil'});
+ assert.equal(await employee.inputValue(),'4');
+ await employee.selectOption('');
+ const pay=page.locator('button').filter({hasText:/Încasează|Se înregistrează/});
+ await page.evaluate(()=>{
+  window.desktopApi.dailyCash.addTransaction=async row=>{
+   window.writes.push(row);
+   await new Promise(resolve=>{window.finishSale=resolve;});
+  };
+ });
+ await pay.evaluate(button=>{button.click();button.click();});
+ await page.waitForFunction(()=>!!window.finishSale);
+ assert.equal(await pay.isDisabled(),true);
+ await page.evaluate(()=>window.finishSale());
+ await pay.waitFor({state:'hidden'});
+ const corrected=await page.evaluate(()=>window.writes);
+ assert.equal(corrected.length,3);
+ assert.equal(corrected[2].reference_id,null);
+ assert.deepEqual(corrected[2].items,[{finished_product_id:7,quantity:1,unit_price:3}]);
+ console.log('PASS stale catalogs, corrected sale and duplicate submit lock');
  console.log('PASS Viewer, deferred credit drafts, production retry, sale payload and fresh stock on reopen');
  // Fast keyboard navigation must work even if there was no idle time on the Hub.
  await page.addInitScript(()=>{window.requestIdleCallback=()=>1;});
