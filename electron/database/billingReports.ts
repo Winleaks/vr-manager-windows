@@ -60,16 +60,27 @@ export function salesDayBook(db: Database.Database, code: SalesIssuer, from: str
   return { issuerName: issuer.legal_name, periodEnd: end, rows };
 }
 
+// Resolve the latest edit once per visible payment instead of scanning the
+// entire audit log for each row. Match IDs with the same SQLite affinity as before.
+export const paymentRevisionJoin = `
+  LEFT JOIN (
+    SELECT edited.id AS payment_id, MAX(a.id) AS revision
+    FROM billing_audit_events a
+    JOIN payments edited ON edited.id = json_extract(a.details, '$.paymentId')
+    WHERE a.event_type = 'payment_updated'
+    GROUP BY edited.id
+  ) revisions ON revisions.payment_id = p.id`;
+
 export function paymentReport(db: Database.Database, from: string, to: string) {
   const { start, end } = reportPeriod(from, to);
   return db.prepare(`SELECT p.*, c.name AS company_name, s.name AS store_name,
     i.invoice_number, bi.legal_name AS issuer_name,
-    (SELECT COALESCE(MAX(a.id), 0) FROM billing_audit_events a
-      WHERE a.event_type = 'payment_updated' AND json_extract(a.details, '$.paymentId') = p.id) AS edit_revision,
+    COALESCE(revisions.revision, 0) AS edit_revision,
     (SELECT GROUP_CONCAT(name, ' ') FROM stores WHERE company_id = c.id) AS company_stores
     FROM payments p JOIN companies c ON c.id = p.company_id
     LEFT JOIN invoices i ON i.id = p.invoice_id LEFT JOIN stores s ON s.id = i.store_id
     LEFT JOIN billing_issuers bi ON bi.id = p.issuer_id
+    ${paymentRevisionJoin}
     WHERE p.payment_date BETWEEN ? AND ? ORDER BY p.payment_date DESC, c.name, p.id DESC`).all(start, end);
 }
 

@@ -315,3 +315,40 @@ test('one invoice page uses bounded reads and preserves weekly reissue terms and
   assert.ok(pageReads<=15);
  } finally {db.close();}
 });
+
+test('client history keeps latest payment revisions, financials and visibility across repeated visits', () => {
+  const {db,repo}=fixture();
+  try {
+    visibility.replaceNormalBillingVisibility(db,[2]);
+    db.transaction(()=>{
+      const add=db.prepare("INSERT INTO invoices(id,store_id,invoice_number,invoice_date,total_amount,paid_amount,status) VALUES(?,1,?,'2026-09-19',100,100,'paid')");
+      const line=db.prepare("INSERT INTO invoice_items(invoice_id,product_name,quantity,unit_price,total_price) VALUES(?,'Bread',1,10,10)");
+      const pay=db.prepare("INSERT INTO payments(id,company_id,invoice_id,issuer_id,amount,payment_date,method) VALUES(?,1,?,1,100,'2026-09-19','cash')");
+      for(let id=3;id<=502;id++){
+        add.run(id,'PROFILE-'+id);pay.run(id,id);
+        for(let count=0;count<10;count++)line.run(id);
+      }
+      const audit=db.prepare("INSERT INTO billing_audit_events(event_type,details) VALUES(?,?)");
+      for(let i=0;i<10000;i++)audit.run(i%10?'invoice_created':'payment_updated',JSON.stringify({paymentId:1+i%500}));
+    })();
+    const expected=db.prepare("SELECT MAX(id) AS revision FROM billing_audit_events WHERE event_type='payment_updated' AND json_extract(details,'$.paymentId')=1").get() as {revision:number};
+    for(let visit=1;visit<=2;visit++){
+      const start=performance.now();
+      const profile=repo.getCompanyProfileDetails(1);
+      const profileMs=performance.now()-start;
+      const reportStart=performance.now();
+      const payments=repo.getPaymentReport('2026-09-01','2026-09-30');
+      console.log({visit,profileMs,reportMs:performance.now()-reportStart,profileBytes:Buffer.byteLength(JSON.stringify(profile))});
+      assert.equal(profile.invoices.length,501);
+      assert.equal(profile.stats.totalUnpaid,70);
+      assert.ok(profile.invoices.every((inv:any)=>inv.items===undefined && inv.issuer_snapshot_json===undefined));
+      assert.equal(profile.invoices.find((inv:any)=>inv.id===1).outstanding,70);
+      assert.equal(repo.getInvoiceById(1).items[0].productName,'Bread');
+      for(const rows of [profile.payments,payments]){
+        assert.equal(rows.length,501);
+        assert.equal(rows.find((p:any)=>p.id===1).edit_revision,expected.revision);
+        assert.equal(rows.find((p:any)=>p.id===3).edit_revision,0);
+      }
+    }
+  } finally {db.close();}
+});

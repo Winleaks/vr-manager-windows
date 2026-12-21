@@ -79,6 +79,44 @@ try {
  }
  console.log('Scripts loaded during navigation',files.slice(before).filter(f=>f.endsWith('.js')));
  assert.deepEqual(files.slice(before).filter(f=>f.endsWith('.js')),[]);
+ // Visit a client twice and exercise all profile tabs with an updated invoice.
+ await page.evaluate(()=>{
+  const company={id:1,name:'Test Company'};
+  const stores=[{id:1,name:'Test Store'}];
+  let visit=0;
+  window.calls=[];
+  window.desktopApi.billing.getAllCompaniesAndStores=async()=>{window.calls.push('list');return [{...company,stores}];};
+  window.desktopApi.billing.getCompanyProfile=async id=>{
+   window.calls.push('profile:'+id);
+   visit++;
+   const invoices=Array.from({length:501},(_,index)=>({
+    id:index+1,invoice_number:'VISIT-'+visit+'-'+index,invoice_date:'2026-01-01',store_id:1,store_name:'Test Store',
+    status:index?'paid':'unpaid',total_amount:10,paid_amount:index?10:0,outstanding:index?0:10
+   }));
+   const payments=invoices.slice(1).map(inv=>({id:inv.id,payment_date:'2026-01-02',amount:10,method:'cash',invoice_number:inv.invoice_number}));
+   return {company,stores,invoices,payments,issuers:[],issuerCredits:[]};
+  };
+  location.hash='/facturare/clienti';
+ });
+ const card=page.getByRole('heading',{name:'Test Company',level:3});
+ for(let visit=1;visit<=2;visit++){
+  await card.waitFor();
+  const ms=await card.evaluate(async el=>{
+   const start=performance.now();
+   el.click();
+   while(!document.querySelector('tbody tr') && performance.now()-start<4000)await new Promise(requestAnimationFrame);
+   return Math.round(performance.now()-start);
+  });
+  await page.getByText('#VISIT-'+visit+'-0',{exact:true}).waitFor();
+  console.log('Client visit',visit,ms,'ms to first invoice row (mock IPC)');
+  for(const [name,count] of [['Toate Facturile',501],['Istoric Încasări',500],['Magazine Arondate',0],['Registru Credit',0],['Facturi Restante',1]]){
+   await page.getByRole('button',{name:new RegExp(name)}).click();
+   if(count)assert.equal(await page.locator('tbody tr').count(),count);
+  }
+  await page.getByText('Înapoi la lista de clienți').click();
+ }
+ await card.waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c!=='role')),['list','profile:1','profile:1']);
  await page.evaluate(()=>location.hash='/facturare/exporturi');
  await page.getByText('Exportă în Excel').waitFor();
  assert.equal(files.some(f=>/excel|workbook|pdf-/i.test(f)),false);

@@ -10,7 +10,7 @@ function assertVisible(table: 'companies' | 'stores' | 'clients' | 'invoices' | 
 }
 import type { InvoiceIssuerChangeInput, InvoiceIssuerChangeOptions } from '../../../src/shared/invoiceIssuerChange.ts';
 import type { SalesIssuer } from '../../../src/shared/salesDayBook.ts';
-import { customerDebtReport, salesDayBook, outstandingReport, paymentReport, statementReport, weeklyBillingStats } from '../billingReports.ts';
+import { customerDebtReport, salesDayBook, outstandingReport, paymentRevisionJoin, paymentReport, statementReport, weeklyBillingStats } from '../billingReports.ts';
 import {
   createInvoiceBatchTransaction,
   changeInvoiceIssuerTransaction,
@@ -341,13 +341,11 @@ export function getCompanyProfileDetails(companyId: number) {
   if (storeIds.length > 0) {
     const placeholders = storeIds.map(() => '?').join(',');
     invoices = db.prepare(`
-      SELECT i.*, s.name as store_name, s.address AS store_address, s.postcode AS store_postcode,
+      SELECT i.id, i.store_id, i.invoice_number, i.invoice_date, i.status,
+             i.total_amount, i.paid_amount, s.name AS store_name,
              (SELECT old.invoice_number FROM invoice_replacements r JOIN invoices old ON old.id = r.cancelled_invoice_id WHERE r.replacement_invoice_id = i.id) AS replaces_reference,
              (SELECT new.invoice_number FROM invoice_replacements r JOIN invoices new ON new.id = r.replacement_invoice_id WHERE r.cancelled_invoice_id = i.id) AS replacement_reference,
-             ii.issuer_id, ii.series AS invoice_series,
-             ii.sequence_number AS invoice_sequence, ii.reference AS invoice_reference,
-             ii.issuer_snapshot_json, bi.legal_name AS issuer_name, bi.code AS issuer_code,
-             bi.color AS issuer_color
+             ii.issuer_id, bi.legal_name AS issuer_name
       FROM invoices i
       JOIN stores s ON i.store_id = s.id
       LEFT JOIN invoice_identities ii ON ii.invoice_id = i.id
@@ -357,36 +355,15 @@ export function getCompanyProfileDetails(companyId: number) {
     `).all(...storeIds) as any[];
 
     const financialsById = getInvoiceFinancialsBatch(db, invoices.map(inv=>inv.id));
-    const itemsByInvoice = invoiceItemsBatch(db, invoices.map(inv=>inv.id));
-    invoices = invoices.map(inv => {
-      const items = itemsByInvoice.get(inv.id)||[];
-      const financials = financialsById.get(inv.id)!;
-      return {
-        ...inv,
-        ...financials,
-        issuer_settings: invoiceSettingsFromIdentity(inv),
-        items: items.map(it => ({
-          id: it.id,
-          productName: it.product_name,
-          name_ro: it.product_name_ro,
-          variant_label: it.variant_label,
-          unit: it.unit,
-          quantity: it.quantity,
-          unitPrice: it.unit_price,
-          totalPrice: it.total_price,
-          productOrder: it.product_order,
-          externalProductId: it.external_product_id,
-          finishedProductId: it.finished_product_id,
-        }))
-      };
-    });
+    // The editor and PDF actions fetch the complete, current invoice by ID.
+    invoices = invoices.map(inv => ({ ...inv, ...financialsById.get(inv.id)! }));
   }
 
   const payments = db.prepare(`
     SELECT p.*, i.invoice_number, bi.legal_name AS issuer_name, bi.code AS issuer_code,
-           (SELECT COALESCE(MAX(a.id), 0) FROM billing_audit_events a
-            WHERE a.event_type = 'payment_updated' AND json_extract(a.details, '$.paymentId') = p.id) AS edit_revision
+           COALESCE(revisions.revision, 0) AS edit_revision
     FROM payments p
+    ${paymentRevisionJoin}
     LEFT JOIN invoices i ON p.invoice_id = i.id
     LEFT JOIN billing_issuers bi ON bi.id = p.issuer_id
     WHERE p.company_id = ?
