@@ -61,3 +61,12 @@ test('0.1.169 only accepts the compatible 0.1.168 channel and never selects an i
   assert.equal(mode('0.1.168', 'installed', older), 'components');
   assert.throws(() => mode('0.1.168', 'changed', older), /requires the compatible signed/);
 });
+
+test('0.1.170 requires the compatible 0.1.169 channel and cannot fall back to a full installer', () => {
+  const mode = compatibility.updateMode;
+  const previous = { version: '0.1.169', runtime: 'installed' };
+  assert.equal(mode('0.1.170', 'installed', previous), 'components');
+  for (const invalid of [undefined, { ...previous, version: '0.1.168' }, { ...previous, runtime: 'different' }]) {
+    assert.throws(() => mode('0.1.170', 'installed', invalid), /requires the compatible signed 0\.1\.169/);
+  }
+});

@@ -41,7 +41,7 @@ function lockForRuntimeId(lock) {
 // A component-only release must stop before CI can select the installer job.
 function updateMode(version, runtime, previous) {
   const mode = previous?.runtime === runtime ? 'components' : 'installer';
-  const required = { '0.1.168': '0.1.167', '0.1.169': '0.1.168' }[version];
+  const required = { '0.1.168': '0.1.167', '0.1.169': '0.1.168', '0.1.170': '0.1.169' }[version];
   if (required && (mode !== 'components' || previous?.version !== required)) {
     throw Error(`${version} requires the compatible signed ${required} component channel.`);
   }
