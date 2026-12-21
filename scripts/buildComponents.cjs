@@ -4,6 +4,7 @@ const path=require('node:path');
 const crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const {hash, compare, treeFiles, verify}=require('../component-runtime/store.cjs');
+const { compatibilityIdForFile } = require('./runtimeCompatibility.cjs');
 const pkg=require('../package.json');
 const version=pkg.version;
 const releases='https://github.com/Winleaks/vr-manager-windows/releases';
@@ -25,7 +26,10 @@ function runtimeId() {
     file.startsWith('component-runtime/') || file.startsWith('native/') ||
     (!file.includes('.test.') && (file.startsWith('electron/migration/') || file==='electron/database/db.ts' ||
       (file.startsWith('electron/database/') && /\b(?:CREATE TABLE|ALTER TABLE|DROP TABLE)\b/i.test(fs.readFileSync(file,'utf8'))))));
-  for (const file of files.sort()) runtime.update(file+'\0'+hash(fs.readFileSync(file))+'\n');
+  for (const file of files.sort()) {
+    const digest = hash(fs.readFileSync(file));
+    runtime.update(file+'\0'+compatibilityIdForFile(file, digest)+'\n');
+  }
   return runtime.digest('hex');
 }
 async function build() {

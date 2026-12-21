@@ -22,7 +22,7 @@ function verify(envelope, key) {
   const names = new Set();
   let total = 0;
   for (const file of data.files) {
-    if (!/^(dist|dist-electron)\/[A-Za-z0-9_-][A-Za-z0-9_.\/-]*$/.test(file.name) ||
+    if (!/^(dist|dist-electron)\/[A-Za-z0-9_-][A-Za-z0-9_./-]*$/.test(file.name) ||
         file.name.split('/').some(p => !p || p === '.' || p === '..' || p.endsWith('.') || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(p)) ||
         names.has(file.name.toLowerCase()) || !digestPattern.test(file.hash) || compare(file.origin,data.version)>0 ||
         !Number.isSafeInteger(file.size) || file.size < 0 || file.size > 100*1024*1024) throw Error('Fișier invalid în manifest.');

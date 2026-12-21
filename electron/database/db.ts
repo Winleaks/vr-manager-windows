@@ -77,7 +77,7 @@ export function evaluateDb(filePath: string) {
     testDb.close();
     const totalItems = rm.c * 10 + fp.c * 10 + sm.c * 5 + cat.c;
     return { filePath, totalItems, rm: rm.c, fp: fp.c, sm: sm.c, cat: cat.c, mtime: stat.mtimeMs };
-  } catch (e) {
+  } catch {
     return null;
   }
 }
@@ -93,7 +93,7 @@ export function scanAllDatabases() {
           candidates.push(path.join(dir, f));
         }
       }
-    } catch (e) {}
+    } catch {}
   };
   const addTree = (folder: string) => {
     addDir(folder);
@@ -102,9 +102,9 @@ export function scanAllDatabases() {
     addDir(path.join(folder, 'baze de date', 'backups'));
   };
 
-  try { addTree(path.dirname(app.getPath('exe'))); } catch (e) {}
-  try { addTree(process.cwd()); } catch (e) {}
-  try { addTree(app.getPath('userData')); } catch (e) {}
+  try { addTree(path.dirname(app.getPath('exe'))); } catch {}
+  try { addTree(process.cwd()); } catch {}
+  try { addTree(app.getPath('userData')); } catch {}
   try {
     const home = app.getPath('home');
     addTree(path.join(home, 'AppData', 'Local', 'Programs', 'vr-management-hub'));
@@ -124,8 +124,8 @@ export function scanAllDatabases() {
       const { getCloudTargetDirectory } = require('./cloudSync');
       const cloudDir = getCloudTargetDirectory();
       if (cloudDir) addTree(cloudDir);
-    } catch (e) {}
-  } catch (e) {}
+    } catch {}
+  } catch {}
 
   const uniquePaths = Array.from(new Set(candidates));
   const results = [];
@@ -193,7 +193,7 @@ export function initDb() {
   // 3. Optimizarea planificatorului de interogări SQLite
   try {
     db.pragma('optimize')
-  } catch (e) {}
+  } catch {}
 
   // 4. Populate doar dacă nu există categorii (bază de date complet nouă)
   const count = db.prepare('SELECT COUNT(*) as count FROM categories').get() as { count: number }
@@ -264,27 +264,27 @@ function runMigrations() {
         version: 3,
         description: "Adăugare coloane complete produse (name_ro, variant_label, price_standard, available)",
         up: () => {
-          try { db.exec("ALTER TABLE cloud_products ADD COLUMN name_ro TEXT;"); } catch (e) {}
-          try { db.exec("ALTER TABLE cloud_products ADD COLUMN variant_label TEXT;"); } catch (e) {}
-          try { db.exec("ALTER TABLE cloud_products ADD COLUMN price_standard REAL DEFAULT 0;"); } catch (e) {}
-          try { db.exec("ALTER TABLE cloud_products ADD COLUMN available BOOLEAN DEFAULT 1;"); } catch (e) {}
+          try { db.exec("ALTER TABLE cloud_products ADD COLUMN name_ro TEXT;"); } catch {}
+          try { db.exec("ALTER TABLE cloud_products ADD COLUMN variant_label TEXT;"); } catch {}
+          try { db.exec("ALTER TABLE cloud_products ADD COLUMN price_standard REAL DEFAULT 0;"); } catch {}
+          try { db.exec("ALTER TABLE cloud_products ADD COLUMN available BOOLEAN DEFAULT 1;"); } catch {}
         }
       },
       {
         version: 4,
         description: "Adăugare credit_balance la companies și company_id, bank_name la payments",
         up: () => {
-          try { db.exec("ALTER TABLE companies ADD COLUMN credit_balance REAL DEFAULT 0;"); } catch (e) {}
-          try { db.exec("ALTER TABLE payments ADD COLUMN company_id INTEGER;"); } catch (e) {}
-          try { db.exec("ALTER TABLE payments ADD COLUMN bank_name TEXT;"); } catch (e) {}
+          try { db.exec("ALTER TABLE companies ADD COLUMN credit_balance REAL DEFAULT 0;"); } catch {}
+          try { db.exec("ALTER TABLE payments ADD COLUMN company_id INTEGER;"); } catch {}
+          try { db.exec("ALTER TABLE payments ADD COLUMN bank_name TEXT;"); } catch {}
         }
       },
       {
         version: 5,
         description: "Adăugare coloane phone la companies și stores",
         up: () => {
-          try { db.exec("ALTER TABLE companies ADD COLUMN phone TEXT;"); } catch (e) {}
-          try { db.exec("ALTER TABLE stores ADD COLUMN phone TEXT;"); } catch (e) {}
+          try { db.exec("ALTER TABLE companies ADD COLUMN phone TEXT;"); } catch {}
+          try { db.exec("ALTER TABLE stores ADD COLUMN phone TEXT;"); } catch {}
         }
       },
       {
