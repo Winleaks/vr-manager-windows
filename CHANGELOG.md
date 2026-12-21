@@ -1,3 +1,10 @@
+### VR - Hub Management v0.1.168
+
+- Facturile se încarcă cu mai puține citiri din baza de date. Lista își păstrează poziția după salvare, iar rezultatele vechi sunt blocate în timpul căutării.
+- Sincronizarea financiară și cea a documentelor folosesc o verificare comună. La trecerea pe Viewer, comenzile Writer rămân dezactivate.
+- Mișcările manuale de stoc și modificările de producție se salvează local înainte de transmitere. După o întrerupere, aplicația reia operațiunile neconfirmate cu același identificator. Verifică starea lor în Producție înainte de a le introduce din nou.
+- Actualizarea de la 0.1.167 descarcă doar componentele schimbate. Nu necesită reinstalare și nu schimbă structura bazei de date.
+
 ### VR - Hub Management v0.1.167
 
 - Am actualizat datele Browserslist și am eliminat 18 avertismente de lint.
