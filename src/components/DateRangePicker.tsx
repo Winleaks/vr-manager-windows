@@ -1,3 +1,4 @@
+import { format } from 'date-fns';
 import React, { useState, useEffect } from 'react';
 import { Calendar, ChevronDown } from 'lucide-react';
 
@@ -11,18 +12,15 @@ export function DateRangePicker({ startDate, endDate, onChange }: DateRangePicke
   const [activePreset, setActivePreset] = useState<string>('');
   const [customMode, setCustomMode] = useState<'single' | 'range'>('single');
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = format(new Date(), 'yyyy-MM-dd');
 
   useEffect(() => {
-    const today = new Date();
-    const tStr = today.toISOString().split('T')[0];
-    
-    if (startDate === tStr && endDate === tStr) {
+    if (startDate === todayStr && endDate === todayStr) {
       setActivePreset('today');
     } else if (startDate && endDate) {
       // Check if it's a 7 day period ending on sunday and starting on monday
-      const startD = new Date(startDate);
-      const endD = new Date(endDate);
+      const startD = new Date(startDate + 'T00:00:00');
+      const endD = new Date(endDate + 'T00:00:00');
       const msInDay = 24 * 60 * 60 * 1000;
       
       const diffDays = Math.round((endD.getTime() - startD.getTime()) / msInDay);
@@ -40,10 +38,11 @@ export function DateRangePicker({ startDate, endDate, onChange }: DateRangePicke
     } else {
        setActivePreset('');
     }
-  }, [startDate, endDate]);
+  }, [startDate, endDate, todayStr]);
 
   const setToday = () => {
-    onChange(todayStr, todayStr);
+    const today = format(new Date(), 'yyyy-MM-dd');
+    onChange(today, today);
   };
 
   const handleWeekChange = (e: React.ChangeEvent<HTMLSelectElement>) => {

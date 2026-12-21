@@ -6,7 +6,7 @@ import ExcelJS from 'exceljs';
 const {chromium}=createRequire(import.meta.url)(process.env.VR_HUB_PLAYWRIGHT_MODULE||'playwright');
 const browser=await chromium.launch({headless:true,executablePath:process.env.VR_HUB_BROWSER_EXECUTABLE});
 try {
- const page=await browser.newPage();
+ const page=await browser.newPage({timezoneId:'Europe/London'});
  const errors=[],files=[];
  page.setDefaultTimeout(5000);
  page.on('pageerror',e=>errors.push(e.message));
@@ -34,7 +34,7 @@ try {
    productions:{getDashboardSummary:method('summary',{totalRawMaterials:0,alerts:0,productionsToday:0,alertItems:[]})},
    drivers:{getAll:method('drivers',[{id:1,name:'Active',is_active:1},{id:2,name:'Inactive',is_active:0}])},
    employees:{getAll:method('employees',[])},finishedProducts:{getAll:method('products',[])},
-   dailyCash:{getActiveDay:method('day',null),onDayRolledOver:subscribe,onDayRolloverError:subscribe,
+   dailyCash:{getActiveDay:method('day',null),onDayRolledOver:callback=>{window.roll=callback;return ()=>{window.roll=null;};},onDayRolloverError:subscribe,
     getTransactionsByDateRange:async(from)=>{calls.push('transactions');window.from=from;return [];},getDailyReport:method('dailyReport',null)}
   };
  });
@@ -45,7 +45,7 @@ try {
  assert.equal(files.filter(f=>/\/(DailyCash|Billing)Layout-/.test(f)).length,2);
  assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>!['overview','sync','backup','version','role','update','ready'].includes(c))),[]);
  await page.evaluate(()=>{const Native=Date;window.Date=class extends Native{
-  constructor(...args){if(args.length)super(...args);else super('2030-02-03T14:00:00Z');}
+  constructor(...args){if(args.length)super(...args);else super(window.clockTime || '2030-07-02T23:15:00Z');}
  };});
  console.log('Hub',files.filter(f=>f.includes('Layout-')),await page.evaluate(()=>window.calls));
  for(const [link,title] of [['Facturare','Dashboard Facturare'],['Daily Cash','Daily Cash Dashboard'],['Stocuri / Producție','Dashboard & Rapoarte'],['Setări & Backup','Hub Setări']]){
@@ -71,7 +71,7 @@ try {
    },{link,title});
    if(link==='Daily Cash'){
     assert.deepEqual(result.calls.sort(),['day','drivers','role','transactions','dailyReport'].sort());
-    assert.equal(await page.evaluate(()=>window.from),'2030-02-03');
+    assert.equal(await page.evaluate(()=>window.from),'2030-07-03');
    }
    if(link==='Facturare')assert.deepEqual(result.calls.sort(),['issuers','stats']);
    console.log(link,n+1,result.ms,result.calls.join(','));
@@ -177,7 +177,7 @@ try {
   api.productions.pastryReport=async day=>({online:true,writer:window.writer,updated:new Date().toISOString(),
    report:{day,activeDay:day,products:[],lots:[],totals:[],pending:[],journal:[]}});
   api.productions.add=async(...args)=>window.writes.push(args);
-  api.dailyCash.getActiveDay=async()=>({id:9,date:'2030-02-03',opening_balance:50,current_balance:50});
+  api.dailyCash.getActiveDay=async()=>({id:9,date:'2030-07-03',opening_balance:50,current_balance:50});
   api.dailyCash.addTransaction=async row=>window.writes.push(row);
   api.finishedProducts.getAll=async()=>{
    window.calls.push('products');
@@ -285,7 +285,15 @@ try {
  await pay.evaluate(button=>{button.click();button.click();});
  await page.waitForFunction(()=>!!window.finishSale);
  assert.equal(await pay.isDisabled(),true);
- await page.evaluate(()=>window.finishSale());
+ // A failed balance read after commit must not leave the same sale ready for retry.
+ await page.evaluate(()=>{
+  const cash=window.desktopApi.dailyCash;
+  const read=cash.getActiveDay;
+  cash.getActiveDay=async()=>{cash.getActiveDay=read;throw Error('read failed after commit');};
+  window.finishSale();
+ });
+ await page.getByText(/Operațiunea a fost salvată. Redeschide Casa/).waitFor();
+ await sale.waitFor({state:'hidden'});
  await pay.waitFor({state:'hidden'});
  const corrected=await page.evaluate(()=>window.writes);
  assert.equal(corrected.length,3);
@@ -293,6 +301,21 @@ try {
  assert.deepEqual(corrected[2].items,[{finished_product_id:7,quantity:1,unit_price:3}]);
  console.log('PASS stale catalogs, corrected sale and duplicate submit lock');
  console.log('PASS Viewer, deferred credit drafts, production retry, sale payload and fresh stock on reopen');
+ // Local midnight during British summer time precedes UTC midnight.
+ await page.evaluate(()=>{window.clockTime='2030-07-03T23:10:00Z';window.roll();});
+ await page.waitForFunction(()=>window.from==='2030-07-04');
+ await sale.waitFor();
+ assert.equal(await page.evaluate(()=>window.writes.length),3);
+ const weeks=page.locator('select').filter({hasText:'Alege Săptămâna'});
+ await weeks.selectOption({index:2});
+ const historic=await page.evaluate(()=>window.from);
+ assert.notEqual(historic,'2030-07-04');
+ await page.evaluate(()=>{window.from=null;window.clockTime='2030-07-04T23:10:00Z';window.roll();});
+ await page.waitForFunction(()=>window.from!==null);
+ assert.equal(await page.evaluate(()=>window.from),historic);
+ await page.getByRole('button',{name:'Azi',exact:true}).click();
+ await page.waitForFunction(()=>window.from==='2030-07-05');
+ console.log('PASS local midnight, preserved historical range and return to today');
  // Fast keyboard navigation must work even if there was no idle time on the Hub.
  await page.addInitScript(()=>{window.requestIdleCallback=()=>1;});
  await page.goto('http://127.0.0.1:5178/index.html');

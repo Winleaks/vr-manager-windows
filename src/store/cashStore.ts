@@ -1,3 +1,4 @@
+import { format } from 'date-fns';
 import { create } from 'zustand';
 import { notify } from '../utils/feedback';
 import { api } from '../shared/api';
@@ -8,6 +9,7 @@ interface CashStore {
   drivers: any[];
   reportDrivers?: {id:number; name:string}[];
   isModalOpen: 'incasare' | 'vanzare' | 'plata' | 'colectare' | 'z' | null;
+  followToday: boolean;
   dateFilter: { startDate: string; endDate: string };
   openModal: (type: 'incasare' | 'vanzare' | 'plata' | 'colectare' | 'z') => void;
   closeModal: () => void;
@@ -21,20 +23,32 @@ let latestDay = 0;
 let latestCatalog = 0;
 const activeRows = (rows: any[]) => rows.filter(row => row.is_active);
 
+// Match the local calendar used by rolloverCashDay, even after an idle preload.
+const localToday = () => format(new Date(), 'yyyy-MM-dd');
+function todayRange() {
+  const today = localToday();
+  return { startDate: today, endDate: today };
+}
+function refreshedDay(state: CashStore, activeDay: CashStore['activeDay']) {
+  return {
+    activeDay,
+    revision: state.revision + 1,
+    dateFilter: state.followToday ? todayRange() : state.dateFilter,
+  };
+}
+
 export const useCashStore = create<CashStore>((set) => ({
   activeDay: null,
   revision: 0,
   drivers: [],
   isModalOpen: null,
-  dateFilter: { 
-    startDate: new Date().toISOString().split('T')[0], 
-    endDate: new Date().toISOString().split('T')[0] 
-  },
+  followToday: true,
+  dateFilter: todayRange(),
   openModal: (type) => set({ isModalOpen: type }),
   closeModal: () => set({ isModalOpen: null }),
   setDateFilter: (startDate, endDate) => set(state =>
     state.dateFilter.startDate === startDate && state.dateFilter.endDate === endDate
-      ? state : { dateFilter: { startDate, endDate } }),
+      ? state : { dateFilter: { startDate, endDate }, followToday: startDate === endDate && startDate === localToday() }),
   refreshDay: async () => {
     const request = ++latestDay;
     // The write already committed. A failed read must not invite a second payment.
@@ -43,18 +57,15 @@ export const useCashStore = create<CashStore>((set) => ({
     catch {
       if (request === latestDay) notify('Operațiunea a fost salvată. Redeschide Casa pentru a verifica soldul și stocul.');
     }
-    if (request === latestDay) set(state => ({ activeDay, revision: state.revision + 1, reportDrivers: undefined }));
+    if (request === latestDay) set(state => ({ ...refreshedDay(state, activeDay), reportDrivers: undefined }));
   },
   loadData: async () => {
     const dayRequest = ++latestDay;
-    // The module may have been prepared on the Hub before midnight.
-    const today = new Date().toISOString().slice(0, 10);
     const catalogRequest = ++latestCatalog;
     const [day, drivers] = await Promise.all([api.dailyCash.getActiveDay(), api.drivers.getAll()]);
     if (catalogRequest !== latestCatalog) return;
     set(state => ({
-      ...(dayRequest === latestDay && { activeDay: day, revision: state.revision + 1 }),
-      ...(state.revision === 0 && { dateFilter: { startDate: today, endDate: today } }),
+      ...(dayRequest === latestDay && refreshedDay(state, day)),
       drivers: activeRows(drivers),
       reportDrivers: drivers,
     }));
