@@ -3,6 +3,7 @@ import {driverCashHasPriority} from './driverCashQueue';
 import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readRevision } from '../database/readRevision.ts';
 import { db, waitForDatabaseReady } from '../database/db';
 import { getDeviceRole } from '../device/deviceRole';
 import { documentSyncStatus, dueDocuments, retryDocumentSync, trackDocumentUpload } from '../database/documentSyncQueue';
@@ -18,6 +19,7 @@ import type { DocumentSyncStatus } from '../../src/shared/documentSyncTypes';
 let running = false;
 let retryRequested = false;
 let workerError: string | null = null;
+let idleRevision: string | undefined;
 
 export function getDocumentSyncStatus(): DocumentSyncStatus {
   const canRetry = getDeviceRole() === 'writer';
@@ -35,13 +37,21 @@ export function getDocumentSyncStatus(): DocumentSyncStatus {
           ? 'Se verifică facturarea înaintea sincronizării documentelor…'
           : 'Documentele așteaptă verificarea facturării. Reîncercarea este automată; verifică legătura cu Drive pe Writer dacă mesajul persistă.',
   };
+  const revision = db.inTransaction ? undefined : readRevision(db);
+  const status = { running, canRetry, connected, verificationPending: false, statusMessage: null };
+  // Only remember an empty result. Role, connectivity and visibility are always live.
+  if (revision && idleRevision === revision) {
+    return { ...status, pending: 0, blocked: 0, items: [], workerError };
+  }
+  idleRevision = undefined;
   const reader = normalBillingReadDatabase(db);
-  // The idle case needs neither a full count nor the invoice/credit-note detail join.
-  const queue = reader.prepare("SELECT 1 FROM document_sync_queue WHERE state!='ready' LIMIT 1").get()
+  const queue = db.prepare("SELECT 1 FROM document_sync_queue WHERE state IN ('blocked','pending') LIMIT 1").get()
     ? documentSyncStatus(reader)
     : { pending: 0, blocked: 0, items: [] };
-  return { ...queue, running, workerError: workerError || invoiceCopyCleanupError(reader),
-    canRetry, connected, verificationPending: false, statusMessage: null };
+  const error = workerError || (db.prepare('SELECT 1 FROM invoice_drive_identity WHERE cleanup_error IS NOT NULL LIMIT 1').get()
+    ? invoiceCopyCleanupError(reader) : null);
+  if (revision && !error && !queue.pending && readRevision(db) === revision) idleRevision = revision;
+  return { ...status, ...queue, workerError: error };
 }
 
 export async function syncCreditNoteDocument(id: number) {
@@ -55,7 +65,8 @@ export async function syncCreditNoteDocument(id: number) {
       () => getDeviceRole() === 'writer' && connection === db && connection.open, async () => {
         const note = readCreditNote(id);
         const assertCurrent = () => {
-          if (getDeviceRole() !== 'writer' || connection !== db || readCreditNote(id).status !== note.status) throw new Error('Documentul sau calculatorul Writer s-a schimbat.');
+          if (getDeviceRole() !== 'writer' || connection !== db || !connection.open ||
+              (normalBillingReadDatabase(connection, note.company_id).prepare('SELECT status FROM credit_notes WHERE id=?').get(id) as {status:string}|undefined)?.status !== note.status) throw new Error('Documentul sau calculatorul Writer s-a schimbat.');
         };
         const pdf = generateCreditNotePdf(note);
         saved = saveCreditNotePdf(app.getPath('documents'),note.company_name,note.reference,pdf);

@@ -1078,7 +1078,7 @@ async function uploadCurrentInvoicePdf(invoiceId: number): Promise<{success:bool
     }
     const assertCurrent = () => {
       if (getDeviceRole() !== 'writer' || connection !== db || !connection.open) throw new InvoiceDriveDocumentError('Calculatorul Writer sau baza de date s-a schimbat.');
-      const current = normalBillingReadDatabase(db).prepare('SELECT document_revision,status FROM invoices WHERE id=?').get(invoiceId) as {document_revision:number;status:string}|undefined;
+      const current = normalBillingReadDatabase(db, owner.company_id).prepare('SELECT document_revision,status FROM invoices WHERE id=?').get(invoiceId) as {document_revision:number;status:string}|undefined;
       if (!current || current.status === 'cancelled' || current.document_revision !== inv.document_revision || JSON.stringify(db.prepare(ownerSql).get(invoiceId))!==JSON.stringify(owner)) {
         throw new InvoiceDriveDocumentError('Factura s-a modificat în timpul încărcării. Reîncearcă pentru versiunea curentă.');
       }
@@ -1125,6 +1125,8 @@ async function uploadCurrentInvoicePdf(invoiceId: number): Promise<{success:bool
 export async function cleanupPublishedInvoiceCopies() {
   if(getDeviceRole()!=='writer'||!loadTokens()) return;
   const connection=db;
+  // Nothing to retire: avoid expanding the full invoice visibility projection.
+  if (!connection.prepare("SELECT 1 FROM invoice_drive_identity WHERE cleanup!='[]' AND verified_checksum IS NOT NULL AND cleanup_attempts<8 AND cleanup_retry_at<=? LIMIT 1").get(Date.now())) return;
   const eligible=`SELECT d.* FROM invoice_drive_identity d
     JOIN invoices i ON i.id=d.invoice_id JOIN stores s ON s.id=i.store_id JOIN companies c ON c.id=s.company_id
     JOIN billing_publication_queue q ON q.company_id=s.company_id

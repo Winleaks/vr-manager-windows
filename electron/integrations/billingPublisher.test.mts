@@ -29,6 +29,7 @@ function fixture() {
   const database = { db, waitForDatabaseReady: async () => {} };
   const timers = new Map<object, () => void>();
   const calls: Array<{ action: string; payload: any; key?: string }> = [];
+  let handoffs = 0;
   let role = 'writer', fail = false, enabled = true;
   let beforeRequest = async (_action: string, _payload: any) => {};
   const mocks: Record<string, unknown> = {
@@ -38,7 +39,7 @@ function fixture() {
     '../database/normalBillingVisibility': visibility,
     '../database/financialPublicationState': financialState,
     '../database/legacyEntityRepair': { retiredLegacyCompanyIds: () => new Set() },
-    '../protectedRegistry/service': { ensureNormalBillingVisibility: async () => visibility.assertNormalBillingVisibilityReady(database.db) },
+    '../protectedRegistry/service': { scheduleProtectedBillingPublication: () => { handoffs++; }, ensureNormalBillingVisibility: async () => visibility.assertNormalBillingVisibilityReady(database.db) },
     './vrBakerIntegration': { createVrBakerClient: () => ({ request: async (action: string, payload: any, key?: string) => {
       calls.push({ action, payload, key }); await beforeRequest(action,payload);
       if (fail) throw Error('Network unavailable');
@@ -55,7 +56,7 @@ function fixture() {
     assert.equal(api.isBillingPublishing(),false,'publisher must finish without a timer');
   };
   const pay = (id: number, amount = 10) => recordCompanyPaymentTransaction(db, { companyId: id, amount, paymentDate: '2026-10-08', method: 'cash' });
-  return { db, api, calls, timers, settle, pay, before: (fn: typeof beforeRequest) => { beforeRequest=fn; },
+  return { db, api, calls, timers, settle, pay, handoffs: () => handoffs, before: (fn: typeof beforeRequest) => { beforeRequest=fn; },
     setRole: (value: string) => { role=value; }, fail: (value: boolean) => { fail=value; },
     disable: () => { enabled=false; },
     switchDb: () => { database.db = new Database(':memory:'); },
@@ -223,4 +224,53 @@ test('lost commit response retries the same immutable revision before acknowledg
   await f.api.publishBilling();const first=f.calls.find(r=>r.action==='billing.commit')!;assert.ok(financialState.financialPublicationQueue(f.db).length);
   f.api.retryBillingPublication(true);await f.settle();const commits=f.calls.filter(r=>r.action==='billing.commit');assert.equal(commits.length,2);assert.equal(commits[1].key,first.key);assert.equal(financialState.financialPublicationQueue(f.db).length,0);
  }finally{f.close();}
+});
+
+test('merged invoices trigger one protected publication without a competing two-second normal retry', async t => {
+  const f = fixture();
+  t.after(f.close);
+  f.db.exec(`INSERT INTO invoice_handoffs(operation_id,invoice_id,payload_hash,state)
+    VALUES('first',1,'a','ready'),('second',2,'b','ready')`);
+  visibility.replaceNormalBillingVisibility(f.db, [1,2]);
+  await f.api.publishBilling();
+  assert.equal(f.handoffs(), 1);
+  assert.equal(f.timers.size, 0);
+  assert.deepEqual(f.calls.filter(row=>row.action==='billing.commit').map(row=>row.payload.company_id),
+    ['33333333-1111-4111-8111-111111111111']);
+  assert.deepEqual(financialState.financialPublicationQueue(f.db).map(row=>row.company_id), [1,2]);
+  visibility.replaceNormalBillingVisibility(f.db, []);
+  await f.api.publishBilling();
+  assert.equal(financialState.financialPublicationQueue(f.db).length, 0);
+});
+
+test('a company reassigned while staging cannot commit a normal-only balance for a merged account', async t => {
+  const f = fixture();
+  t.after(f.close);
+  f.db.exec('UPDATE billing_publication_queue SET published_revision=revision WHERE company_id<>1');
+  f.before(async action => {
+    if (action === 'billing.stage') {
+      f.db.exec("INSERT INTO invoice_handoffs(operation_id,invoice_id,payload_hash,state) VALUES('received',1,'test','ready')");
+      visibility.replaceNormalBillingVisibility(f.db, [1]);
+    }
+  });
+  await f.api.publishBilling();
+  assert.deepEqual(f.calls.map(row=>row.action), ['billing.status','billing.stage']);
+  assert.equal(financialState.financialPublicationQueue(f.db).length, 1);
+  assert.equal(f.timers.size, 1);
+});
+
+test('returning a merged customer to normal during another commit retains the normal retry', async t => {
+  const f = fixture();
+  t.after(f.close);
+  f.db.exec("INSERT INTO invoice_handoffs(operation_id,invoice_id,payload_hash,state) VALUES('received',1,'test','ready')");
+  visibility.replaceNormalBillingVisibility(f.db, [1]);
+  f.before(async action => {
+    if (action === 'billing.stage') visibility.replaceNormalBillingVisibility(f.db, []);
+  });
+  await f.api.publishBilling();
+  assert.equal(f.handoffs(), 1);
+  assert.equal(f.timers.size, 1);
+  assert.deepEqual(financialState.financialPublicationQueue(f.db).map(row=>row.company_id), [1]);
+  await f.api.publishBilling();
+  assert.equal(financialState.financialPublicationQueue(f.db).length, 0);
 });

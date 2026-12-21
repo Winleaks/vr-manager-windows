@@ -2,11 +2,22 @@ import { resolveVrBakerEntities } from '../../integrations/vrBakerEntities';
 import { db } from '../db';
 import { readRevision } from '../readRevision.ts';
 import { readInvoicePaymentTerms, readInvoiceTermsBatch } from '../invoicePaymentTerms';
-import { normalBillingReadDatabase } from '../normalBillingVisibility';
+import { assertNormalBillingVisibilityReady, normalBillingReadDatabase } from '../normalBillingVisibility';
 const normalRead = (companyId?: number) => normalBillingReadDatabase(db, companyId);
+// The owner lookup narrows the projection. It never authorizes a document:
+// all data, including existence and status, still goes through normalRead.
+function documentReader(kind: 'invoices' | 'credit_notes', id: number) {
+  assertNormalBillingVisibilityReady(db);
+  const owner = db.prepare(kind === 'invoices'
+    ? 'SELECT s.company_id FROM invoices i JOIN stores s ON s.id=i.store_id WHERE i.id=?'
+    : 'SELECT company_id FROM credit_notes WHERE id=?').get(id) as { company_id: number } | undefined;
+  return normalRead(owner?.company_id);
+}
+
 function assertVisible(table: 'companies' | 'stores' | 'clients' | 'invoices' | 'invoice_items' | 'payments' | 'credit_notes' | 'invoice_credit_applications', id: number) {
   requirePositiveInteger(id, 'Înregistrarea');
-  if (!normalRead().prepare(`SELECT 1 FROM ${table} WHERE id=?`).get(id)) throw Error('Înregistrarea nu este disponibilă în facturarea normală.');
+  const reader = table === 'invoices' || table === 'credit_notes' ? documentReader(table, id) : normalRead();
+  if (!reader.prepare(`SELECT 1 FROM ${table} WHERE id=?`).get(id)) throw Error('Înregistrarea nu este disponibilă în facturarea normală.');
 }
 import type { InvoiceIssuerChangeInput, InvoiceIssuerChangeOptions } from '../../../src/shared/invoiceIssuerChange.ts';
 import type { SalesIssuer } from '../../../src/shared/salesDayBook.ts';
@@ -565,8 +576,8 @@ function hydrateInvoice(inv: any, items = invoiceItemsBatch(db,[inv.id]).get(inv
 }
 
 export function getInvoiceById(invoiceIdInput: number) {
-  const db = normalRead();
   const invoiceId = requirePositiveInteger(invoiceIdInput, 'Factura');
+  const db = documentReader('invoices', invoiceId);
   const invoice = db.prepare(`${invoiceSelect} WHERE i.id = ?`).get(invoiceId) as any;
   if (!invoice) throw new Error('Factura nu există.');
   return { ...hydrateInvoice(invoice), accountOutstanding: invoice.issuer_id ? outstandingReport(db, invoice.company_id, invoice.issuer_id, invoice.store_id) : undefined };
@@ -655,8 +666,8 @@ export function updateInvoiceWithItems(
 }
 
 export function getInvoiceProductContext(invoiceIdInput: number) {
-  const db = normalRead();
   const invoiceId = requirePositiveInteger(invoiceIdInput, 'Factura');
+  const db = documentReader('invoices', invoiceId);
   const row = db.prepare(`SELECT s.supabase_store_id FROM invoices i
     JOIN stores s ON s.id = i.store_id WHERE i.id = ? AND i.status != 'cancelled'`).get(invoiceId) as { supabase_store_id: string | null } | undefined;
   if (!row) throw new Error('Factura nu există sau este anulată.');
@@ -684,7 +695,10 @@ export function getBillingStats(issuerId?: number, from?: string, to?: string) {
 export function readCreditNoteDraft(invoiceIds?: number[]) { return getCreditNoteDraft(normalRead(), invoiceIds); }
 export function issueCreditNote(data: CreateCreditNoteInput) { data.items.forEach(item => assertVisible('invoice_items', item.invoiceItemId)); return createCreditNoteTransaction(db, data); }
 export function listCreditNotes(filters?: any) { return getCreditNotes(normalRead(), filters); }
-export function readCreditNote(id: number) { return getCreditNote(normalRead(), id); }
+export function readCreditNote(id: number) {
+  requirePositiveInteger(id, 'Credit Note-ul');
+  return getCreditNote(documentReader('credit_notes', id), id);
+}
 export function cancelCreditNote(id: number, reason: string, acknowledgeAccountingRisk: boolean) { assertVisible('credit_notes', id); return cancelCreditNoteTransaction(db, id, reason, acknowledgeAccountingRisk); }
 export function applyCompanyCredit(data: ApplyCompanyCreditInput) { assertVisible('companies', data.companyId); assertVisible('invoices', data.invoiceId); return applyCompanyCreditTransaction(db, data); }
 export function reverseCreditApplication(id: number, reason: string) { assertVisible('invoice_credit_applications', id); return reverseCreditApplicationTransaction(db, id, reason); }

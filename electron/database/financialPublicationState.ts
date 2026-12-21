@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { retiredLegacyCompanyIds } from './legacyEntityRepair.ts';
-import { normalBillingReadDatabase } from './normalBillingVisibility.ts';
+import { assertNormalBillingVisibilityReady, normalBillingReadDatabase } from './normalBillingVisibility.ts';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export type PublicationState = 'pending' | 'temporary_error' | 'association_required';
 export function publicationMetadata(db: Database.Database, id: number): {blockedRevision?:number; lastConfirmedAt?:number; rateLimitUntil?:number; reason?:string} {
@@ -14,6 +14,9 @@ export function savePublicationMetadata(db: Database.Database,id:number,value:Re
   db.prepare('INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(`billing_publication_state:${id}`,JSON.stringify(value));
 }
 export function financialPublicationQueue(db: Database.Database, now=Date.now()) {
+  // A globally empty queue cannot have visible work. Never expose unfiltered rows.
+  assertNormalBillingVisibilityReady(db);
+  if (!db.prepare('SELECT 1 FROM billing_publication_queue WHERE revision>published_revision LIMIT 1').get()) return [];
   const visible=normalBillingReadDatabase(db);
   const exists=(table:string,condition:string,id:number)=>!!db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name=?`).get(table)&&!!db.prepare(`SELECT 1 FROM ${table} WHERE ${condition} LIMIT 1`).get(id);
   const rows=visible.prepare(`SELECT q.*,c.name,c.supabase_company_id,a.value AS metadata

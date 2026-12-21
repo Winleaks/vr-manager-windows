@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
+import * as driveIdentity from '../database/invoiceDriveIdentity.ts';
 import * as queue from '../database/documentSyncQueue.ts';
 import * as visibility from '../database/normalBillingVisibility.ts';
 import { initialSchema } from '../database/schema.ts';
@@ -29,6 +30,7 @@ function fixture() {
     INSERT INTO credit_notes(id,company_id,issuer_id,reference,series,sequence_number,issue_date,reason,issuer_snapshot_json,customer_snapshot_json,net_amount,total_amount)
     VALUES(1,1,1,'CN-1','CN',1,'2026-10-08','Fixture','{}','{}',10,10);`);
   queue.installDocumentSyncQueue(db);
+  driveIdentity.installInvoiceDriveIdentity(db);
   visibility.installNormalBillingVisibility(db);
   visibility.replaceNormalBillingVisibility(db,[2]);
   let role='writer';let connected=true;let beforeUpload=async()=>{};let result={success:true};
@@ -45,7 +47,7 @@ function fixture() {
       if(verificationError) throw Error('Drive verification unavailable');
       visibility.replaceNormalBillingVisibility(db,[2]);
     } },
-    '../database/invoiceDriveIdentity':{invoiceCopyCleanupError:()=>null,retryInvoiceCopyCleanup:()=>{cleanupRetries++}},
+    '../database/invoiceDriveIdentity':{invoiceCopyCleanupError:driveIdentity.invoiceCopyCleanupError,retryInvoiceCopyCleanup:()=>{cleanupRetries++}},
     electron:{app:{getPath:()=>'/synthetic',once:()=>{}}},'node:fs':{existsSync:()=>false},
     '../database/db':databaseModule,'../device/deviceRole':{getDeviceRole:()=>role},'../database/documentSyncQueue':queue,
     './invoiceDriveDocument':{withInvoiceDriveLock},
@@ -207,4 +209,37 @@ test('idle document status skips detail reads, then reflects blocked work withou
     assert.equal(active.items[0].reference,'FIX-1');
     assert.deepEqual(original('SELECT total_changes() n').get(),before);
   } finally {f.close();}
+});
+
+test('empty document polling reuses only verified idle results and sees cleanup failures, rollback and role changes', t => {
+  const f = fixture();
+  t.after(f.close);
+  f.db.exec("UPDATE document_sync_queue SET state='ready'; INSERT INTO invoice_drive_identity(invoice_id,company_id,store_id) VALUES(1,1,1)");
+  assert.equal(f.api.getDocumentSyncStatus().pending, 0);
+  const reads = f.counts().scopedReads;
+  f.setRole('viewer');
+  f.disconnect();
+  const idle = f.api.getDocumentSyncStatus();
+  assert.equal(idle.canRetry, false);
+  assert.equal(idle.connected, false);
+  assert.equal(f.counts().scopedReads, reads);
+  f.db.exec("UPDATE invoice_drive_identity SET cleanup_error='Retry'");
+  assert.equal(f.api.getDocumentSyncStatus().workerError, 'Retry');
+  f.db.exec('BEGIN; UPDATE invoice_drive_identity SET cleanup_error=NULL');
+  assert.equal(f.api.getDocumentSyncStatus().workerError, null);
+  f.db.exec('ROLLBACK');
+  assert.equal(f.api.getDocumentSyncStatus().workerError, 'Retry');
+  visibility.replaceNormalBillingVisibility(f.db, [1,2]);
+  assert.equal(f.api.getDocumentSyncStatus().workerError, null);
+  visibility.invalidateNormalBillingVisibility(f.db);
+  assert.equal(f.api.getDocumentSyncStatus().pending, null);
+});
+
+test('a credit note that becomes hidden during upload is not marked ready', async t => {
+  const f = fixture();
+  t.after(f.close);
+  f.before(async () => visibility.replaceNormalBillingVisibility(f.db, [1,2]));
+  const result = await f.api.syncCreditNoteDocument(1);
+  assert.equal(result.cloud.success, false);
+  assert.equal(f.db.prepare("SELECT state FROM document_sync_queue WHERE kind='credit_note'").pluck().get(), 'pending');
 });

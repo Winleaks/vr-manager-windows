@@ -606,3 +606,31 @@ test('profile IPC uses SQLite offline when visibility is verified and never skip
     assert.equal(driveChecks,1);
   } finally {db.close();}
 });
+
+test('single document reads narrow the owner before expanding invoice history and recheck visibility', t => {
+  const queries: string[] = [];
+  const {db, repo} = fixture(sql => queries.push(sql));
+  t.after(() => db.close());
+  visibility.replaceNormalBillingVisibility(db, []);
+  const before = db.prepare('SELECT total_changes()').pluck().get();
+  queries.length = 0;
+  const full = repo.getInvoiceById(1);
+  assert.equal(full.accountOutstanding.total, 70);
+  assert.equal(full.items[0].productName, 'Bread');
+  assert.equal(repo.readCreditNote(1).invoices[0].invoice_number, 'TEST-1');
+  const scopes = queries.filter(sql => sql.includes('visible_invoice_ids AS'));
+  assert.ok(scopes.length > 1);
+  assert.ok(scopes.every(sql => sql.includes('WHERE s.company_id=1 AND NOT EXISTS')));
+  assert.equal(db.prepare('SELECT total_changes()').pluck().get(), before);
+  visibility.replaceNormalBillingVisibility(db, [1]);
+  assert.throws(() => repo.getInvoiceById(1), /nu există/);
+  assert.throws(() => repo.readCreditNote(1), /nu există/);
+  db.exec("INSERT INTO invoice_handoffs(operation_id,invoice_id,payload_hash,state) VALUES('first',1,'test','prepared')");
+  assert.throws(() => repo.getInvoiceById(1), /nu există/);
+  db.exec("UPDATE invoice_handoffs SET state='ready'");
+  assert.deepEqual(repo.getInvoiceById(1), full);
+  assert.equal(repo.readCreditNote(1).reference, 'CN-1');
+  visibility.invalidateNormalBillingVisibility(db);
+  assert.throws(() => repo.getInvoiceById(1), /Vizibilitatea/);
+  assert.throws(() => repo.readCreditNote(1), /Vizibilitatea/);
+});

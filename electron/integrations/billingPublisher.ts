@@ -53,6 +53,14 @@ export async function publishBilling() {
   const connection = db;
   const current = () => db === connection && connection.open && getDeviceRole() === 'writer';
   let canRetry=false;
+  const delegated = new Map<number, number>();
+  const needsMerged = (id: number) => connection.prepare(
+    'SELECT 1 FROM normal_billing_visibility WHERE company_id=? AND hidden=1'
+  ).get(id);
+  const handOff = (id: number, revision: number) => {
+    if (!delegated.size) scheduleProtectedBillingPublication(false, true);
+    delegated.set(id, revision);
+  };
   try {
     await waitForDatabaseReady();
     if (!current()) return;
@@ -79,11 +87,13 @@ export async function publishBilling() {
     immediateCompanies.clear();
     const queue = financialPublicationQueue(db).filter(row=>row.state!=='association_required' && row.rateLimitUntil<=Date.now() && (row.retry_at<=Date.now() || priority.has(row.company_id)));
     queue.sort((a,b)=>Number(priority.has(b.company_id))-Number(priority.has(a.company_id)));
-    for (const {company_id} of queue) {
+    for (const {company_id, revision} of queue) {
+      if (!current()) return;
       // Assigned companies with normal invoice exceptions still need one merged
       // protected/normal portal snapshot, never two competing publishers.
-      if (db.prepare('SELECT 1 FROM normal_billing_visibility WHERE company_id=? AND hidden=1').get(company_id)) {
-        scheduleProtectedBillingPublication();
+      if (needsMerged(company_id)) {
+        priority.delete(company_id);
+        handOff(company_id, revision);
         continue;
       }
 
@@ -98,7 +108,10 @@ export async function publishBilling() {
         }
         priority.delete(company_id);
         if (getDeviceRole() !== "writer" || db !== connection) return;
-        const visible = () => normalBillingReadDatabase(db).prepare('SELECT 1 FROM companies WHERE id=? AND vrbaker_missing=0').get(company_id);
+        const visible = () => normalBillingReadDatabase(db, company_id).prepare(`SELECT 1 FROM companies c
+          WHERE c.id=? AND c.vrbaker_missing=0 AND NOT EXISTS (
+            SELECT 1 FROM normal_billing_visibility v WHERE v.company_id=c.id AND v.hidden=1
+          )`).get(company_id);
         if (!visible()) continue;
         const data = prepareBillingDelivery(db, company_id);
         const parts = Math.max(
@@ -144,7 +157,10 @@ export async function publishBilling() {
     running = false;
     if(retryTimer){clearTimeout(retryTimer);retryTimer=null;}
     try {if(canRetry && getDeviceRole()==='writer' && immediateDatabase===db) {
-      const pending=financialPublicationQueue(db).filter(row=>row.state!=='association_required');
+      // Merged deliveries have their own durable retry and rate-limit handling.
+      // A new revision still needs the normal publisher to wake the merged one.
+      const pending=financialPublicationQueue(db).filter(row=>row.state!=='association_required'
+        && (delegated.get(row.company_id) !== row.revision || !needsMerged(row.company_id)));
       if(pending.length){const due=Math.min(...pending.map(row=>row.nextAttemptAt!));retryTimer=setTimeout(()=>{retryTimer=null;void publishBilling();},Math.min(2147483647,Math.max(2000,due-Date.now())));retryTimer.unref();}
     }} catch {/* Startup/visibility retry is handled by the periodic wake. */}
     if (getDeviceRole() !== 'writer' || immediateDatabase !== db) immediateCompanies.clear();
