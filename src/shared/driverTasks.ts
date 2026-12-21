@@ -10,7 +10,7 @@ export const statuses = {
 export const weekdays = ['Luni', 'Marți', 'Miercuri', 'Joi', 'Vineri', 'Sâmbătă', 'Duminică'];
 export type Kind = keyof typeof kinds;
 export type Schedule = keyof typeof schedules;
-export type Driver = {id: string; name: string};
+export type Driver = {id: string; name: string; notifications_active?: boolean};
 export type Store = {
   id: string; name: string; address: string | null; postcode: string | null;
   company: string | null; route: string | null; driver_id: string | null; outstanding_pence: number | null;

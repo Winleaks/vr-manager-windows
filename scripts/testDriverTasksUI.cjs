@@ -16,8 +16,8 @@ window.HTMLDialogElement.prototype.close ??= function(){ this.open = false; };
 window.HTMLCanvasElement.prototype.getContext = () => null;
 const {screen, fireEvent, waitFor, within} = require('@testing-library/dom');
 const commands = [];
-const drivers = [{id:'d1',name:'Ana'}, {id:'d2',name:'Dan'}];
-const stores = ['Nord','Sud'].map((name,i) => ({
+const drivers = [{id:'d1',name:'Ana',notifications_active:true}, {id:'d2',name:'Dan',notifications_active:true}, {id:'d3',name:'Ion',notifications_active:false}, {id:'d4',name:'Mia'}];
+const stores = ['Nord','Sud','Vest','Est'].map((name,i) => ({
   id:'s'+i, name, company:'Fabrica', address:'Street', postcode:'SW1A 2AA', driver_id:'d'+(i+1), route:'Centru',
 }));
 const base = {created_at:'2026-12-16T18:20:00Z',title:'Plată',store_id:'s0',store_name:'Nord',amount_pence:4000,driver_id:'d1',day:'2026-12-16',kind:'cash',schedule:'date',version:3};
@@ -32,7 +32,7 @@ let role = 'viewer', calls = 0, fail = false, lose = true;
 window.desktopApi = {
   driverTasks:{
     onChanged: fn => {signal=fn; return () => {signal=undefined;};},
-    snapshot:async () => {calls++; if (awaiting) throw Error('Missing or unknown action'); if (fail) throw Error('offline'); return snapshot;},
+    snapshot:async () => {calls++; if (awaiting) throw Error('Missing or unknown action'); if (fail) throw Error('offline'); return structuredClone(snapshot);},
     submit:async command => {commands.push(command); if (lose) {lose = false; throw Error('Răspuns pierdut');} return {ok:true};},
   },
   system:{
@@ -68,7 +68,8 @@ async function test() {
   await click('Cere încasare');
   const modal = dialog();
   fill(modal.getByLabelText('Caută magazine'), 'fabrica sw1a2aa');
-  fireEvent.click(modal.getByText('Toate rezultatele (2)'));
+  assert.ok(modal.getByLabelText('Vest').disabled && modal.getByLabelText('Est').disabled);
+  fireEvent.click(modal.getByText('Magazine cu notificări active (2)'));
   await modal.findByLabelText('Suma pentru Nord');
   fill(modal.getByLabelText('Suma pentru Nord'), '10,07');
   fill(modal.getByLabelText('Notă pentru Nord'), 'Sună');
@@ -83,7 +84,8 @@ async function test() {
   await click('Mesaj nou');
   fill(dialog().getByLabelText('Titlu'), 'Ridică pâine');
   fill(dialog().getByLabelText(/Tip mesaj/), 'purchase');
-  fireEvent.click(dialog().getByText('Toți șoferii (2)'));
+  for (const name of ['Ion','Mia']) assert.ok(dialog().getByText(name).closest('label').querySelector('input').disabled);
+  fireEvent.click(dialog().getByText('Șoferi cu notificări active (2 din 4)'));
   await click('Verifică selecția'); await click('Confirmă trimiterea');
   await saved();
   assert.deepEqual(commands[2].drivers, ['d1','d2']);
@@ -137,6 +139,16 @@ async function test() {
   assert.equal(commands[9].schedule, 'weekly');
   assert.deepEqual(commands[9].weekdays,[1]);
   assert.equal(screen.getByRole('button',{name:'Reguli recurente'}).getAttribute('aria-pressed'), 'true');
+  await click('Mesaj nou');
+  fill(dialog().getByLabelText('Titlu'), 'Verificare');
+  fireEvent.click(dialog().getByText('Ana'));
+  await click('Verifică selecția');
+  drivers[0].notifications_active = false;
+  signal();
+  await waitFor(() => assert.ok(dialog().getByText('Confirmă trimiterea').closest('button').disabled));
+  assert.equal(commands.length,10);
+  await click('Înapoi', dialog());
+  await click('Renunță', dialog());
   fail = true;
   await click('Actualizează');
   await screen.findByText(/Datele afișate pot fi vechi/);

@@ -26,8 +26,18 @@ function DayPicker({days, setDays}: {days: number[]; setDays: (next: number[]) =
   </fieldset>;
 }
 
-function StorePicker({stores, names, selected, setSelected}: {
-  stores: Store[]; names: Map<string, string>; selected: Selection; setSelected: (next: Selection) => void;
+type Availability = Map<string, boolean | undefined>;
+function Status({id, availability}: {id?: string | null; availability: Availability}) {
+  if (!id) return null;
+  const active = availability.get(id);
+  return <span className={'inline-flex rounded-full px-2 py-0.5 text-xs font-medium ' +
+    (active ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900')}>
+    {active ? 'Notificări active' : active === false ? 'Notificări inactive' : 'Statut necunoscut'}
+  </span>;
+}
+
+function StorePicker({stores, names, availability, selected, setSelected}: {
+  stores: Store[]; availability: Availability; names: Map<string, string>; selected: Selection; setSelected: (next: Selection) => void;
 }) {
   const [query, setQuery] = useState('');
   const [selectedOnly, setSelectedOnly] = useState(false);
@@ -45,7 +55,8 @@ function StorePicker({stores, names, selected, setSelected}: {
     }
     setSelected(next);
   }
-  const all = visible.length > 0 && visible.every(s => !!selected[s.id]);
+  const eligible = visible.filter(s => availability.get(s.driver_id ?? '') === true);
+  const all = eligible.length > 0 && eligible.every(s => !!selected[s.id]);
   const count = Object.keys(selected).length;
   return <section className="space-y-3">
     <div className="flex flex-wrap gap-2">
@@ -60,8 +71,8 @@ function StorePicker({stores, names, selected, setSelected}: {
       </select>
     </div>
     <div className="flex gap-4 flex-wrap items-center justify-between">
-      <label className="flex items-center gap-2"><input type="checkbox" checked={all} disabled={!visible.length}
-        onChange={e => select(visible, e.target.checked)}/>Toate rezultatele ({visible.length})</label>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={all} disabled={!eligible.length}
+        onChange={e => select(eligible, e.target.checked)}/>Magazine cu notificări active ({eligible.length})</label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={selectedOnly}
         onChange={e => setSelectedOnly(e.target.checked)}/>Doar selecția ({count})</label>
     </div>
@@ -71,10 +82,10 @@ function StorePicker({stores, names, selected, setSelected}: {
         const row = selected[s.id];
         return <div className={row ? 'bg-cyan-50' : ''} key={s.id}>
           <label className="flex items-center gap-3 p-3 cursor-pointer">
-            <input type="checkbox" aria-label={s.name} checked={!!row} onChange={e => select([s], e.target.checked)}/>
+            <input type="checkbox" aria-label={s.name} disabled={!row && !availability.get(s.driver_id ?? '')} checked={!!row} onChange={e => select([s], e.target.checked)}/>
             <span className="flex-1"><b>{s.name}</b> {s.company && s.name !== s.company && <span>· {s.company}</span>}
               <small>{address(s)}</small></span>
-            <span className="text-right">{names.get(s.driver_id ?? '') ?? 'Fără șofer'}<small>{s.route ?? 'Fără rută'}</small></span>
+            <span className="text-right">{names.get(s.driver_id ?? '') ?? 'Fără șofer'}<small>{s.route ?? 'Fără rută'}</small><Status id={s.driver_id} availability={availability}/></span>
             <span className="text-right min-w-24">{s.outstanding_pence == null ? '—' : pounds(s.outstanding_pence)}<small>Sold firmă</small></span>
           </label>
           {row && <div className="flex gap-2 pb-3 px-3 pl-10">
@@ -113,15 +124,25 @@ export function TaskDialog({editor, data, dismiss, saved, refresh}: {
   const [days, setDays] = useState<number[]>(rule?.weekdays ?? []);
   const [selected, setSelected] = useState<Selection>({});
   const [drivers, setDrivers] = useState<string[]>([]);
-  const [catalog, setCatalog] = useState<{day: string; stores: Store[]}>();
+  const [catalog, setCatalog] = useState<{day: string; stores: Store[]; drivers: TaskSnapshot["drivers"]}>();
   const [loadFailed, setLoadFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const [preview, setPreview] = useState<Extract<Change, {action: 'create'}>>();
-  const names = new Map(data.drivers.map(d => [d.id, d.name]));
-  const dated = action === 'create' && schedule === 'date' && day !== today();
+  const dated = ((action === 'create' && schedule === 'date') || action === 'reschedule') && day !== today();
   const stores = dated ? (catalog?.day === day ? catalog.stores : undefined) : data.stores;
   const storeMap = new Map(stores?.map(s => [s.id, s]));
-  const missingStores = !!stores && Object.keys(selected).some(id => !storeMap.has(id));
+  const roster = dated && catalog?.day === day ? catalog.drivers : data.drivers;
+  const names = new Map(roster.map(d => [d.id, d.name]));
+  const availability: Availability = new Map(roster.map(d => [d.id, d.notifications_active === true ? true : d.notifications_active === false ? false : undefined]));
+  const activeIds = roster.filter(d => d.notifications_active === true).map(d => d.id);
+  const eligibleStore = (id: string) => availability.get(storeMap.get(id)?.driver_id ?? '') === true;
+  const missingStores = !!stores && Object.keys(selected).some(id => !eligibleStore(id));
+  const checkRecipient = action === 'reschedule' || action === 'edit' || (action === 'toggle' && !rule?.enabled);
+  const targetId = rule ? storeMap.get(rule.store_id)?.driver_id
+    : task?.store_id && (action === 'reschedule' || !task.driver_id) ? storeMap.get(task.store_id)?.driver_id : task?.driver_id;
+  const blocked = action === 'create' ? (cash ? missingStores : drivers.some(id => !availability.get(id)))
+    : checkRecipient && !!stores && !availability.get(targetId ?? '');
+  const empty = action === 'create' && !(cash ? Object.keys(selected).length : drivers.length);
   const caption = {
     create: cash ? 'Cerere de încasare' : 'Mesaj pentru șoferi', edit: 'Modifică cererea',
     rule_edit: 'Modifică regula', toggle: rule?.enabled ? 'Suspendă regula' : 'Reactivează regula',
@@ -142,10 +163,10 @@ export function TaskDialog({editor, data, dismiss, saved, refresh}: {
     setLoadFailed(false);
     setCatalog(undefined);
     api.driverTasks.snapshot(day).then(result => {
-      if (active) setCatalog({day, stores: result.stores});
+      if (active) setCatalog({day, stores: result.stores, drivers: result.drivers});
     }).catch(() => { if (active) setLoadFailed(true); });
     return () => { active = false; };
-  }, [day, dated, retry]);
+  }, [day, dated, retry, data]);
 
   function buildChange(): Change {
     const content = {title: title.trim(), note: note.trim()};
@@ -181,7 +202,7 @@ export function TaskDialog({editor, data, dismiss, saved, refresh}: {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy || changed) return;
+    if (busy || changed || blocked || empty || (dated && !stores)) return;
     setError('');
     try {
       const change = buildChange();
@@ -212,11 +233,11 @@ export function TaskDialog({editor, data, dismiss, saved, refresh}: {
           <div><b>{preview.title}</b> · {schedules[schedule]} {preview.day} {preview.weekdays?.map(n => weekdays[n-1]).join(', ')}
             {!cash && <p className="whitespace-pre-wrap">{preview.note}</p>}</div>
           <div className="dt-rows">
-            {preview.drivers?.map(id => <div className="p-3" key={id}>{names.get(id)}</div>)}
+            {preview.drivers?.map(id => <div className="p-3" key={id}>{names.get(id)} <Status id={id} availability={availability}/></div>)}
             {preview.stores?.map(s => {
               const store = storeMap.get(s.store_id);
               return <div className="p-3" key={s.store_id}><b>{store?.name}</b> · {s.amount_pence == null ? 'Fără sumă fixă' : pounds(s.amount_pence)}
-                <small>{store && address(store)} · {names.get(store?.driver_id ?? '') ?? 'Fără șofer alocat'}</small><p className="whitespace-pre-wrap">{s.note}</p></div>;
+                <small>{store && address(store)} · {names.get(store?.driver_id ?? '') ?? 'Fără șofer alocat'} <Status id={store?.driver_id} availability={availability}/></small><p className="whitespace-pre-wrap">{s.note}</p></div>;
             })}
           </div>
           {cash && <p>Șoferul depinde de ruta din ziua livrării. Cererea nu înregistrează automat o plată.</p>}
@@ -251,30 +272,33 @@ export function TaskDialog({editor, data, dismiss, saved, refresh}: {
           {action === 'create' && cash && <p className="text-slate-600 text-sm">
             Alocări pentru {(schedule === 'date' ? day : today()).split('-').reverse().join('.')} · Soldul afișat este al firmei. Completează suma doar dacă vrei să indici cât trebuie încasat.
           </p>}
-          {missingStores && <button type="button" onClick={() => setSelected(Object.fromEntries(Object.entries(selected).filter(([id]) => storeMap.has(id))))}>
+          {missingStores && <button type="button" onClick={() => setSelected(Object.fromEntries(Object.entries(selected).filter(([id]) => eligibleStore(id))))}>
             Elimină magazinele indisponibile din selecție
           </button>}
-          {action === 'create' && cash && (stores ? <StorePicker stores={stores} names={names} selected={selected} setSelected={setSelected}/>
+          {action === 'create' && cash && (stores ? <StorePicker stores={stores} names={names} availability={availability} selected={selected} setSelected={setSelected}/>
             : loadFailed ? <button type="button" onClick={() => setRetry(v => v + 1)}>Reîncarcă magazinele</button> : <p>Se încarcă rutele…</p>)}
           {action === 'create' && !cash && <>
-            <label className="flex gap-2 items-center"><input type="checkbox" disabled={!names.size}
-              checked={!!names.size && [...names.keys()].every(id => drivers.includes(id))}
-              onChange={e => setDrivers(e.target.checked ? [...names.keys()] : [])}/>Toți șoferii ({names.size})</label>
+            <label className="flex gap-2 items-center"><input type="checkbox" disabled={!activeIds.length}
+              checked={!!activeIds.length && activeIds.every(id => drivers.includes(id))}
+              onChange={e => setDrivers(e.target.checked ? activeIds : [])}/>Șoferi cu notificări active ({activeIds.length} din {names.size})</label>
             {!names.size && <p>Nu există șoferi disponibili.</p>}
             <div className="grid sm:grid-cols-2 gap-2">
               {[...names].map(([id, name]) => <label key={id} className="flex gap-3 border border-slate-200 p-3 rounded-lg">
-                <input type="checkbox" checked={drivers.includes(id)} onChange={e => setDrivers(e.target.checked ? [...drivers, id] : drivers.filter(d => d !== id))}/>{name}
+                <input type="checkbox" disabled={!drivers.includes(id) && !availability.get(id)} checked={drivers.includes(id)} onChange={e => setDrivers(e.target.checked ? [...drivers, id] : drivers.filter(d => d !== id))}/><span className="flex-1">{name}</span><Status id={id} availability={availability}/>
               </label>)}
             </div>
           </>}
         </>}
       </fieldset></div>
       <footer className="border-t border-slate-200 p-4 space-y-3">
+        {checkRecipient && (stores ? <div>{names.get(targetId ?? '') ?? 'Fără șofer'} <Status id={targetId} availability={availability}/></div>
+          : loadFailed ? <button type="button" onClick={() => setRetry(v => v + 1)}>Reîncarcă rutele</button> : <p>Se încarcă rutele…</p>)}
+        {blocked && <p role="alert" className="text-amber-900">{action === 'reschedule' ? 'Alege o zi cu un șofer care are notificările active.' : checkRecipient ? 'Șoferul nu poate primi notificări.' : 'Elimină destinatarii indisponibili din selecție.'}</p>}
         {(changed || error) && <p role="alert" className="text-red-800">{changed ? 'Starea s-a schimbat. Închide fereastra și verifică lista actualizată.' : error}</p>}
         <div className="flex flex-wrap items-center justify-end gap-3">
           {action === 'create' && <b className="mr-auto">{cash ? (Object.keys(selected).length === 1 ? '1 magazin' : Object.keys(selected).length + ' magazine') : (drivers.length === 1 ? '1 șofer' : drivers.length + ' șoferi')}</b>}
           <button type="button" disabled={busy} onClick={() => preview ? setPreview(undefined) : dismiss()}>{preview ? 'Înapoi' : 'Renunță'}</button>
-          <button className={action === 'cancel' ? 'dt-danger' : 'dt-primary'} disabled={busy || changed || (dated && !stores)}>
+          <button className={action === 'cancel' ? 'dt-danger' : 'dt-primary'} disabled={busy || changed || blocked || empty || (dated && !stores)}>
             {busy ? 'Se salvează…' : action === 'create' ? preview ? 'Confirmă trimiterea' : 'Verifică selecția' : caption}
             {action === 'create' && !preview ? <ArrowRight size={16}/> : <Check size={16}/>}
           </button>

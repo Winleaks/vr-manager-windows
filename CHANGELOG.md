@@ -1,3 +1,8 @@
+### VR - Hub Management v0.1.165
+
+- În Șoferi vezi cine are notificările active când alegi destinatarii și când confirmi trimiterea.
+- Selecția multiplă include doar șoferii disponibili și magazinele alocate acestora. Reprogramarea verifică șoferul pentru data aleasă.
+
 ### VR - Hub Management v0.1.164
 
 - VATRA ROMANEASCA LTD devine emitentul implicit pentru facturile noi ale tuturor clienților, inclusiv pentru cei cu alt emitent ales anterior.
