@@ -1,3 +1,4 @@
+import { scheduleProtectedBillingPublication, ensureNormalBillingVisibility } from '../protectedRegistry/service';
 import { db, waitForDatabaseReady } from "../database/db";
 import { getDeviceRole } from "../device/deviceRole";
 import { createVrBakerClient } from "./vrBakerIntegration";
@@ -49,17 +50,18 @@ export async function publishBilling() {
   if (running || getDeviceRole() !== "writer") return;
   if (immediateDatabase !== db) { immediateCompanies.clear(); immediateDatabase = db; }
   running = true;
+  const connection = db;
+  const current = () => db === connection && connection.open && getDeviceRole() === 'writer';
   let canRetry=false;
   try {
     await waitForDatabaseReady();
-    if (getDeviceRole() !== "writer") return;
-    const { ensureNormalBillingVisibility } = await import('../protectedRegistry/service');
+    if (!current()) return;
     await ensureNormalBillingVisibility();
+    if (!current()) return;
     canRetry=true;
     const classified=financialPublicationQueue(db);
     for(const id of immediateCompanies) if(!classified.some(row=>row.company_id===id && row.state!=='association_required' && row.rateLimitUntil<=Date.now())) immediateCompanies.delete(id);
     if(!classified.some(row=>row.state!=='association_required' && row.rateLimitUntil<=Date.now() && (row.retry_at<=Date.now() || immediateCompanies.has(row.company_id)))) return;
-    const connection = db;
     const client = createVrBakerClient();
     const control = await client.request<{ sync_enabled: boolean; protocol_version?: number; drive_folder_id?: string }>(
       "billing.status",
@@ -68,7 +70,7 @@ export async function publishBilling() {
     if(control.drive_folder_id && /^[A-Za-z0-9_-]{10,200}$/.test(control.drive_folder_id)) {
       const setting=db.prepare("SELECT value FROM app_settings WHERE key='invoice_drive_folder_id'").get() as {value:string}|undefined;
       if(setting?.value && setting.value!==control.drive_folder_id) throw new Error('Folderul facturilor diferă de platformă.');
-      db.prepare("INSERT INTO app_settings(key,value) VALUES('invoice_drive_folder_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(control.drive_folder_id);
+      if (!setting?.value) db.prepare("INSERT INTO app_settings(key,value) VALUES('invoice_drive_folder_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(control.drive_folder_id);
     }
     if(control.sync_enabled && control.protocol_version !== 2) throw new Error('Platforma necesită actualizarea protocolului financiar.');
     if (!control.sync_enabled) {canRetry=false; immediateCompanies.clear(); return; }
@@ -81,7 +83,6 @@ export async function publishBilling() {
       // Assigned companies with normal invoice exceptions still need one merged
       // protected/normal portal snapshot, never two competing publishers.
       if (db.prepare('SELECT 1 FROM normal_billing_visibility WHERE company_id=? AND hidden=1').get(company_id)) {
-        const { scheduleProtectedBillingPublication } = await import('../protectedRegistry/service');
         scheduleProtectedBillingPublication();
         continue;
       }
@@ -105,7 +106,7 @@ export async function publishBilling() {
           Math.ceil(Math.max(data.invoices.length, data.deleted.length) / 50),
         );
         for (let part = 0; part < parts; part++) {
-          if (getDeviceRole() !== "writer" || db !== connection) return;
+          if (!current()) return;
           if (!visible()) throw new Error('Compania nu mai este disponibilă în facturarea normală.');
           await client.request("billing.stage", {
             ...data,
@@ -115,14 +116,14 @@ export async function publishBilling() {
             parts,
           }, `${data.source_id}:${company_id}:${data.revision}:part:${part}`);
         }
-        if (getDeviceRole() !== "writer" || db !== connection) return;
+        if (!current()) return;
         if (!visible()) continue;
         await client.request("billing.commit", {
           source_id: data.source_id,
           company_id: data.company_id,
           revision: data.revision,
         }, `${data.source_id}:${company_id}:${data.revision}:commit`);
-        if (db !== connection) return;
+        if (!current()) return;
         acknowledgeBillingDelivery(db, company_id, data.revision);
         savePublicationMetadata(db,company_id,{lastConfirmedAt:Date.now()});
         // Finish an older immutable delivery first, then send the newest

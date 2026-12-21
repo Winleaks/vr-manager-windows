@@ -1,4 +1,4 @@
-import {useEffect} from 'react';
+import {lazy, Suspense, useEffect} from 'react';
 import {api} from './shared/api';
 import { HashRouter, Routes, Route, Link, useLocation } from 'react-router-dom';
 import { LayoutDashboard, Wheat, CakeSlice, Settings, ArrowRightLeft, History } from 'lucide-react';
@@ -15,7 +15,7 @@ import { SettingsLayout } from './pages/SettingsLayout';
 import { SettingsSystem } from './pages/SettingsSystem';
 import { BillingSettings } from './pages/BillingSettings';
 import { SettingsEntities } from './pages/SettingsEntities';
-import { DailyCashLayout } from './pages/DailyCashLayout';
+const DailyCashLayout = lazy(() => import('./pages/DailyCashLayout').then(module => ({ default: module.DailyCashLayout })));
 import { ProtectedRegistry, ProtectedRegistryHotspot } from './pages/ProtectedRegistry';
 import { FeedbackHost } from './components/FeedbackHost';
 import { DocumentSyncBanner } from './components/DocumentSyncBanner';
@@ -68,6 +68,7 @@ function StocLayout() {
     <div className="flex h-screen bg-slate-50 overflow-hidden font-sans">
       <Sidebar />
       <main className="flex-1 overflow-y-auto">
+        <Suspense fallback={<div role="status" className="p-8">Se încarcă...</div>}>
         <Routes>
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/materii-prime" element={<RawMaterials />} />
@@ -76,6 +77,7 @@ function StocLayout() {
           <Route path="/miscari-stoc" element={<StockMovements />} />
           <Route path="*" element={<div className="p-8">În lucru...</div>} />
         </Routes>
+        </Suspense>
       </main>
     </div>
   );
@@ -84,15 +86,20 @@ function StocLayout() {
 
 import { UpdateModal } from './components/UpdateModal';
 
-import { BillingLayout } from './pages/BillingLayout';
+const BillingLayout = lazy(() => import('./pages/BillingLayout').then(module => ({ default: module.BillingLayout })));
 
 export default function App() {
+  useEffect(() => {
+    const unsubscribe = api.system.onDatabaseReplicaUpdated(() => window.location.reload());
+    return () => { unsubscribe(); };
+  }, []);
   useEffect(()=>{const wake=()=>{void api.dailyCash.wakeDriverCashSync().catch(()=>{});void api.billing.wakePublication().catch(()=>{});};window.addEventListener('online',wake);return()=>window.removeEventListener('online',wake);},[]);
   return (
     <>
       <DocumentSyncBanner />
       <FinancialSyncBanner />
       <HashRouter>
+        <Suspense fallback={<div role="status" className="p-8">Se încarcă...</div>}>
         <Routes>
           <Route path="/" element={<Hub />} />
           <Route path="/soferi" element={<DriverTasks />} />
@@ -107,6 +114,7 @@ export default function App() {
           <Route path="/facturare/*" element={<BillingLayout />} />
           <Route path="/registru-separat" element={<ProtectedRegistry />} />
         </Routes>
+        </Suspense>
       </HashRouter>
       <UpdateModal />
       <FeedbackHost />

@@ -139,6 +139,8 @@ test('office cancellation uses the displayed revision and rejects stale edits be
     const transaction = db.prepare('SELECT id FROM cash_transactions WHERE driver_cash_root=?').get(c.root_operation_id) as { id: number };
     await assert.rejects(api.correctHubDriverCash(transaction.id, 4, c.revision - 1), revisionMessages.isStaleDriverReceipt);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM driver_cash_office_outbox').pluck().get(), 0);
-    assert.equal(await api.correctHubDriverCash(transaction.id, 0, c.revision), true);
+    // This fixture accepts the POST but does not echo it in the authoritative page.
+    await assert.rejects(api.correctHubDriverCash(transaction.id, 0, c.revision), /în așteptarea confirmării/);
+    assert.equal(db.prepare('SELECT COUNT(*) FROM driver_cash_office_outbox').pluck().get(), 1);
   } finally { db.close(); }
 });

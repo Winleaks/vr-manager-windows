@@ -17,9 +17,11 @@ interface PageProps {
 }
 
 export function TransactionHistoryPage({ title, category, icon, color, modalType }: PageProps) {
-  const { activeDay, dateFilter, setDateFilter, openModal, loadData, drivers } = useCashStore();
+  const { activeDay, dateFilter, setDateFilter, openModal, loadData, refreshDay, drivers } = useCashStore();
   const [data, setData] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [retry, setRetry] = useState(0);
+  const [failed, setFailed] = useState(false);
   const [editingReceipt, setEditingReceipt] = useState<any | null>(null);
   const [editAmount, setEditAmount] = useState('');
   const [editDriverId, setEditDriverId] = useState('');
@@ -27,30 +29,36 @@ export function TransactionHistoryPage({ title, category, icon, color, modalType
   const [editNotes, setEditNotes] = useState('');
   const [deviceRole, setDeviceRole] = useState<'writer' | 'viewer'>('viewer');
 
-  const transactionsTrigger = useCashStore(state => state.transactions);
+  const transactionsTrigger = useCashStore(state => state.revision);
 
   useEffect(() => {
     api.system.getDeviceRole().then((state) => setDeviceRole(state.role)).catch(() => {});
   }, []);
 
   useEffect(() => {
+    let current = true;
     const fetchData = async () => {
       setLoading(true);
+      setFailed(false);
       try {
         const result = await api.dailyCash.getTransactionsByDateRange(
           dateFilter.startDate, 
           dateFilter.endDate, 
           category
         );
-        setData(result);
-      } catch (err) {
-        console.error(err);
+        if (current) setData(result);
+      } catch {
+        if (current) {
+          setData([]);
+          setFailed(true);
+        }
       } finally {
-        setLoading(false);
+        if (current) setLoading(false);
       }
     };
     fetchData();
-  }, [dateFilter, category, transactionsTrigger]);
+    return () => { current = false; };
+  }, [dateFilter, category, transactionsTrigger, retry]);
 
   const totalSum = data.reduce((sum, t) => sum + (t.type === 'OUT' ? -t.amount : t.amount), 0);
   const managesDriverReceipts = category === 'driver_collection' && deviceRole === 'writer';
@@ -75,7 +83,7 @@ export function TransactionHistoryPage({ title, category, icon, color, modalType
     try {
       await api.dailyCash.updateReceipt({ id: editingReceipt.id, amount, reference_id: referenceId, reference_name: editSource, notes: editNotes, expectedRevision: editingReceipt.driver_cash_revision });
       setEditingReceipt(null);
-      await loadData();
+      await refreshDay();
     } catch (error: any) {
       if (isStaleDriverReceipt(error)) {
         setEditingReceipt(null);
@@ -91,7 +99,7 @@ export function TransactionHistoryPage({ title, category, icon, color, modalType
     if (!(await confirmAction(`Ștergi încasarea de £${Number(transaction.driver_cash_amount_pence != null ? transaction.driver_cash_amount_pence / 100 : transaction.amount).toFixed(2)}?`))) return;
     try {
       await api.dailyCash.deleteTransaction(transaction.id,transaction.driver_cash_revision);
-      await loadData();
+      await refreshDay();
     } catch (error: any) {
       if (isStaleDriverReceipt(error)) {
         setEditingReceipt(null);
@@ -115,6 +123,9 @@ export function TransactionHistoryPage({ title, category, icon, color, modalType
   return (
     <div className="p-8 pb-32">
       {category === 'driver_collection' && <DriverCashStatus writer={deviceRole === 'writer'} onChanged={loadData} />}
+      {failed && <p role="alert" className="mb-4 text-red-700">
+        Istoricul nu a putut fi actualizat. <button className="underline" onClick={() => setRetry(n => n + 1)}>Reîncearcă</button>
+      </p>}
       <div className="flex flex-col gap-5 mb-8">
         <div>
           <h1 className="text-3xl font-bold text-slate-800 flex items-center gap-3">
@@ -144,11 +155,11 @@ export function TransactionHistoryPage({ title, category, icon, color, modalType
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
         <div className={`p-6 rounded-2xl border shadow-sm flex flex-col justify-center ${theme.bg} ${theme.border}`}>
           <div className="text-sm font-bold text-slate-500 mb-1">TOTAL SUMĂ (Perioada selectată)</div>
-          <div className={`text-4xl font-black ${theme.text}`}>£{totalSum.toFixed(2)}</div>
+          <div className={`text-4xl font-black ${theme.text}`}>{failed || loading ? '—' : '£' + totalSum.toFixed(2)}</div>
         </div>
         <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-center">
           <div className="text-sm font-bold text-slate-500 mb-1">NUMĂR TRANZACȚII</div>
-          <div className="text-4xl font-black text-slate-700">{data.length}</div>
+          <div className="text-4xl font-black text-slate-700">{failed || loading ? '—' : data.length}</div>
         </div>
       </div>
 
@@ -161,7 +172,7 @@ export function TransactionHistoryPage({ title, category, icon, color, modalType
         </div>
         {loading ? (
           <div className="p-10 text-center text-slate-500">Se încarcă datele...</div>
-        ) : data.length === 0 ? (
+        ) : failed ? null : data.length === 0 ? (
           <div className="p-10 text-center text-slate-500">Nu există tranzacții în perioada selectată.</div>
         ) : (
           <div className="overflow-x-auto">
@@ -263,28 +274,36 @@ export function TransactionHistoryPage({ title, category, icon, color, modalType
 }
 
 export function HistoricalZPage() {
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const { dateFilter, setDateFilter } = useCashStore();
   const [data, setData] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
-  const transactionsTrigger = useCashStore(state => state.transactions);
+  const [loading, setLoading] = useState(true);
+  const transactionsTrigger = useCashStore(state => state.revision);
 
   useEffect(() => {
+    let current = true;
     const fetchData = async () => {
       setLoading(true);
       try {
+        setFailed(false);
         const result = await api.dailyCash.getHistoricalZReports(
           dateFilter.startDate, 
           dateFilter.endDate
         );
-        setData(result);
-      } catch (err) {
-        console.error(err);
+        if (current) setData(result);
+      } catch {
+        if (current) {
+          setData([]);
+          setFailed(true);
+        }
       } finally {
-        setLoading(false);
+        if (current) setLoading(false);
       }
     };
     fetchData();
-  }, [dateFilter, transactionsTrigger]);
+    return () => { current = false; };
+  }, [dateFilter, transactionsTrigger, retry]);
 
   return (
     <div className="p-8 pb-32">
@@ -308,6 +327,11 @@ export function HistoricalZPage() {
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         {loading ? (
           <div className="p-10 text-center text-slate-500">Se încarcă datele...</div>
+        ) : failed ? (
+          <div role="alert" className="p-10 text-center text-red-700">
+            <p>Rapoartele Z nu au putut fi încărcate.</p>
+            <button onClick={() => setRetry(value => value + 1)} className="mt-2 underline">Reîncearcă</button>
+          </div>
         ) : data.length === 0 ? (
           <div className="p-10 text-center text-slate-500">Nu există rapoarte Z în perioada selectată.</div>
         ) : (

@@ -1,3 +1,10 @@
+### VR - Hub Management v0.1.166
+
+- Dashboardul și producția zilnică citesc doar datele necesare afișării. Listele și rapoartele evită încărcările repetate.
+- Daily Cash actualizează soldul după salvare și păstrează o corectare în așteptare până la confirmare. Nu repeta operația dacă apare acest mesaj.
+- Copiile automate Drive pot reutiliza o copie recentă, identică și verificată. Actualizările pe componente păstrează fișierele deja disponibile.
+- Interfața încarcă resursele pentru documente la nevoie. Poți amâna repornirea și reveni din Setări.
+
 ### VR - Hub Management v0.1.165
 
 - În Șoferi vezi cine are notificările active când alegi destinatarii și când confirmi trimiterea.

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../shared/api';
 import { Users, Truck, UserPlus, CheckCircle2, XCircle } from 'lucide-react';
 
@@ -10,23 +10,30 @@ export function SettingsEntities() {
   const [newDriver, setNewDriver] = useState({ name: '', phone: '', car_details: '' });
   const [newEmployee, setNewEmployee] = useState({ name: '', role: '' });
 
-  useEffect(() => {
-    loadData();
-  }, []);
-
-  const loadData = async () => {
-    const d = await api.drivers.getAll();
-    const e = await api.employees.getAll();
-    setDrivers(d);
-    setEmployees(e);
+  const driverRequest = useRef(0);
+  const employeeRequest = useRef(0);
+  const loadDrivers = async () => {
+    const request = ++driverRequest.current;
+    const rows = await api.drivers.getAll();
+    if (request === driverRequest.current) setDrivers(rows);
   };
+  const loadEmployees = async () => {
+    const request = ++employeeRequest.current;
+    const rows = await api.employees.getAll();
+    if (request === employeeRequest.current) setEmployees(rows);
+  };
+
+  useEffect(() => {
+    void loadDrivers();
+    void loadEmployees();
+  }, []);
 
   const handleAddDriver = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newDriver.name) return;
     await api.drivers.create(newDriver);
     setNewDriver({ name: '', phone: '', car_details: '' });
-    loadData();
+    await loadDrivers();
   };
 
   const handleAddEmployee = async (e: React.FormEvent) => {
@@ -34,17 +41,17 @@ export function SettingsEntities() {
     if (!newEmployee.name) return;
     await api.employees.create(newEmployee);
     setNewEmployee({ name: '', role: '' });
-    loadData();
+    await loadEmployees();
   };
 
   const handleToggleDriver = async (id: number, isActive: boolean) => {
     await api.drivers.toggleActive(id, !isActive);
-    loadData();
+    await loadDrivers();
   };
 
   const handleToggleEmployee = async (id: number, isActive: boolean) => {
     await api.employees.toggleActive(id, !isActive);
-    loadData();
+    await loadEmployees();
   };
 
   return (

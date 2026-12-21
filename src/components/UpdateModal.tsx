@@ -44,7 +44,8 @@ export function UpdateModal() {
   };
 
   const handleInstall = async () => {
-    await api.system.installUpdate();
+    const result = await api.system.installUpdate();
+    if (!result.success) setStatus('idle');
   };
 
   const handleLater = () => {
@@ -67,8 +68,9 @@ export function UpdateModal() {
               <p className="text-blue-100 text-sm">Versiunea {versionInfo?.version || 'nouă'}</p>
             </div>
           </div>
-          {status === 'available' && (
-            <button 
+          {(status === 'available' || status === 'downloaded') && (
+            <button
+              aria-label="Continuă lucrul"
               onClick={handleLater}
               className="absolute top-4 right-4 p-2 text-white/70 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
             >
@@ -134,8 +136,8 @@ export function UpdateModal() {
                 <CheckCircle size={32} />
               </div>
               <div>
-                <h3 className="text-xl font-bold text-slate-800">Actualizare finalizată!</h3>
-                <p className="text-slate-500 mt-2 max-w-sm">Aplicația se va restarta acum pentru a aplica modificările și a trece la noua versiune.</p>
+                <h3 className="text-xl font-bold text-slate-800">Actualizarea a fost descărcată</h3>
+                <p className="text-slate-500 mt-2 max-w-sm">Repornește aplicația pentru a aplica actualizarea. Poți continua lucrul și reveni la actualizare din Setări.</p>
               </div>
               <div className="pt-4">
                 <button 

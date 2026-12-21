@@ -1,11 +1,11 @@
 import { confirmAction, notify } from '../utils/feedback';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from './api';
 import { Plus, Edit, Trash2, X, Check, Folder } from 'lucide-react';
 
 interface CategoryModalProps {
   isOpen: boolean;
-  onClose: () => void;
+  onClose: (changed: boolean) => void;
   type: 'raw_material' | 'finished_product';
   title: string;
 }
@@ -16,18 +16,44 @@ export function CategoryModal({ isOpen, onClose, type, title }: CategoryModalPro
   const [editingCategoryId, setEditingCategoryId] = useState<number | null>(null);
   const [editingCategoryName, setEditingCategoryName] = useState('');
 
-  useEffect(() => {
-    if (isOpen) {
-      loadCategories();
-    }
-  }, [isOpen]);
+  const changed = useRef(false);
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const request = useRef(0);
+  const close = () => {
+    if (pending.current) return;
+    request.current++;
+    onClose(changed.current);
+    changed.current = false;
+    setEditingCategoryId(null);
+    setCategories([]);
+  };
 
-  const loadCategories = async () => {
+  const loadCategories = useCallback(async () => {
     try {
+      const id = ++request.current;
       const cats = await api.categories.get(type);
-      setCategories(cats);
+      if (id === request.current) setCategories(cats);
     } catch (err) {
       console.error("Eroare la încărcarea categoriilor:", err);
+    }
+  }, [type]);
+
+  useEffect(() => {
+    if (isOpen) void loadCategories();
+  }, [isOpen, loadCategories]);
+
+  const save = async (write: () => Promise<unknown>) => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    try {
+      await write();
+      changed.current = true;
+      await loadCategories();
+    } finally {
+      pending.current = false;
+      setBusy(false);
     }
   };
 
@@ -35,9 +61,8 @@ export function CategoryModal({ isOpen, onClose, type, title }: CategoryModalPro
     e.preventDefault();
     if (!newCategoryName.trim()) return;
     try {
-      await api.categories.add(newCategoryName.trim(), type);
+      await save(() => api.categories.add(newCategoryName.trim(), type));
       setNewCategoryName('');
-      loadCategories();
     } catch (err) {
       notify("Eroare la adăugarea categoriei! Posibil nume duplicat.");
       console.error(err);
@@ -47,10 +72,9 @@ export function CategoryModal({ isOpen, onClose, type, title }: CategoryModalPro
   const handleUpdateCategory = async (id: number) => {
     if (!editingCategoryName.trim()) return;
     try {
-      await api.categories.update(id, editingCategoryName.trim());
+      await save(() => api.categories.update(id, editingCategoryName.trim()));
       setEditingCategoryId(null);
       setEditingCategoryName('');
-      loadCategories();
     } catch (err) {
       notify("Eroare la modificarea categoriei! Posibil nume duplicat.");
       console.error(err);
@@ -60,8 +84,7 @@ export function CategoryModal({ isOpen, onClose, type, title }: CategoryModalPro
   const handleDeleteCategory = async (id: number, name: string) => {
     if ((await confirmAction(`Sigur doriți să ștergeți categoria "${name}"? Produsele din această categorie vor rămâne neasociate.`))) {
       try {
-        await api.categories.delete(id);
-        loadCategories();
+        await save(() => api.categories.delete(id));
       } catch (err) {
         notify("Eroare la ștergerea categoriei!");
         console.error(err);
@@ -79,12 +102,12 @@ export function CategoryModal({ isOpen, onClose, type, title }: CategoryModalPro
             <Folder size={22} className="text-blue-600" />
             {title}
           </h2>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600">
+          <button disabled={busy} onClick={close} className="text-slate-400 hover:text-slate-600">
             <X size={24} />
           </button>
         </div>
 
-        <div className="p-6 overflow-y-auto flex-1 space-y-6">
+        <fieldset disabled={busy} className="p-6 overflow-y-auto flex-1 space-y-6">
           <form onSubmit={handleAddCategory} className="flex gap-2">
             <input 
               type="text"
@@ -173,12 +196,12 @@ export function CategoryModal({ isOpen, onClose, type, title }: CategoryModalPro
               ))
             )}
           </div>
-        </div>
+        </fieldset>
 
         <div className="p-4 border-t border-slate-100 bg-slate-50 flex justify-end">
           <button 
             type="button" 
-            onClick={onClose} 
+            disabled={busy} onClick={close}
             className="px-5 py-2 bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-lg font-medium transition-colors shadow-sm text-sm"
           >
             Închide

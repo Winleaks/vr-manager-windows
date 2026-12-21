@@ -1,3 +1,4 @@
+import { startSampling } from './performance';
 import { repairDecemberDriverCash } from './database/driverCashDateRepair'
 import { createVerifiedSnapshot, dbFolder } from './database/db'
 import {flushPastrySales,readPastryReport} from './integrations/pastryReport';
@@ -209,6 +210,7 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
     callback(false)
   })
+  startSampling(() => app.getAppMetrics())
   initDb()
   if (getDeviceRole() === 'writer') {
     try {

@@ -1,5 +1,6 @@
 import { notify } from '../utils/feedback';
-import React, { useCallback, useState, useEffect } from 'react';
+import { useLocalList } from '../hooks/useLocalList';
+import React, { useRef, useState, useEffect } from 'react';
 import { api } from '../shared/api';
 import { Plus, Edit, X, Folder } from 'lucide-react';
 import { CategoryModal } from '../shared/CategoryModal';
@@ -16,8 +17,14 @@ interface RawMaterialForm {
   notes: string;
 }
 
+const readMaterials = () => api.rawMaterials.getAll();
+
 export default function RawMaterials() {
-  const [items, setItems] = useState<any[]>([]);
+  const { rows: items, state, reload } = useLocalList<any>(readMaterials);
+  const pending = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [categoryVersion, setCategoryVersion] = useState(0);
+  const [categoryState, setCategoryState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [categories, setCategories] = useState<any[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
@@ -34,19 +41,23 @@ export default function RawMaterials() {
     notes: ''
   });
 
-  const loadData = useCallback(async () => {
-    const [data, cats] = await Promise.all([
-      api.rawMaterials.getAll(),
-      api.categories.get('raw_material'),
-    ]);
-    setItems(data);
-    setCategories(cats);
+  useEffect(() => {
+    void api.system.getDeviceRole().then(role => setDeviceRole(role.role)).catch(console.error);
   }, []);
 
   useEffect(() => {
-    void loadData();
-    void api.system.getDeviceRole().then((role) => setDeviceRole(role.role));
-  }, [loadData]);
+    if (!isModalOpen) return;
+    let current = true;
+    setCategoryState('loading');
+    api.categories.get('raw_material').then(rows => {
+      if (!current) return;
+      setCategories(rows);
+      setFormData(form => form.category_id && !rows.some((row: any) => String(row.id) === form.category_id)
+        ? { ...form, category_id: '' } : form);
+      setCategoryState('ready');
+    }).catch(() => { if (current) setCategoryState('failed'); });
+    return () => { current = false; };
+  }, [isModalOpen, categoryVersion]);
 
   const handleOpenModal = (item?: any) => {
     if (item) {
@@ -72,11 +83,13 @@ export default function RawMaterials() {
         notes: ''
       });
     }
+    setCategoryState('loading');
     setIsModalOpen(true);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (pending.current || categoryState !== 'ready' || isCategoryModalOpen) return;
     const payload = {
       ...formData,
       category_id: formData.category_id ? parseInt(formData.category_id) : null,
@@ -84,6 +97,8 @@ export default function RawMaterials() {
       minimum_stock: parseFloat(formData.minimum_stock.toString()) || 0
     };
 
+    pending.current = true;
+    setSaving(true);
     try {
       if (editingItem) {
         await api.rawMaterials.update(editingItem.id, payload);
@@ -91,10 +106,13 @@ export default function RawMaterials() {
         await api.rawMaterials.add(payload);
       }
       setIsModalOpen(false);
-      await loadData();
+      void reload();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Materia primă nu a putut fi salvată.');
       console.error(err);
+    } finally {
+      pending.current = false;
+      setSaving(false);
     }
   };
 
@@ -166,7 +184,14 @@ export default function RawMaterials() {
                 </td>
               </tr>
             ))}
-            {items.length === 0 && (
+            {state === 'loading' ? (
+              <tr><td colSpan={6} className="p-8 text-center">Se încarcă materiile prime...</td></tr>
+            ) : state === 'failed' ? (
+              <tr><td colSpan={6} role="alert" className="p-8 text-center text-red-700">
+                <p>Lista materiilor prime nu a putut fi încărcată.</p>
+                <button onClick={() => void reload()} className="underline">Reîncearcă</button>
+              </td></tr>
+            ) : items.length === 0 && (
               <tr>
                 <td colSpan={6} className="p-8 text-center text-slate-500">
                   Nu există materii prime adăugate.
@@ -184,7 +209,7 @@ export default function RawMaterials() {
               <h2 className="text-xl font-bold text-slate-800">
                 {editingItem ? 'Editare Materie Primă' : 'Adaugă Materie Primă'}
               </h2>
-              <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+              <button disabled={saving} onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-slate-600">
                 <X size={24} />
               </button>
             </div>
@@ -213,19 +238,22 @@ export default function RawMaterials() {
                     <label className="block text-sm font-medium text-slate-700">Categorie</label>
                     <button
                       type="button"
-                      onClick={() => setIsCategoryModalOpen(true)}
+                      disabled={saving} onClick={() => setIsCategoryModalOpen(true)}
                       className="text-xs text-blue-600 hover:text-blue-800 hover:underline font-semibold flex items-center gap-1"
                     >
                       + categorii
                     </button>
                   </div>
                   <select
+                    disabled={categoryState !== 'ready' || saving}
                     value={formData.category_id} onChange={e => setFormData({...formData, category_id: e.target.value})}
                     className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 outline-none bg-white"
                   >
-                    <option value="">Fără categorie</option>
-                    {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    <option value="">{categoryState === 'loading' ? 'Se încarcă...' : 'Fără categorie'}</option>
+                    {categoryState === 'ready' && categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
+                  {categoryState === 'failed' && <button type="button" className="text-red-700 underline"
+                    onClick={() => setCategoryVersion(value => value + 1)}>Reîncearcă încărcarea categoriilor</button>}
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Unitate Măsură</label>
@@ -260,10 +288,10 @@ export default function RawMaterials() {
                 </div>
               </div>
               <div className="pt-4 border-t border-slate-100 flex justify-end gap-3">
-                <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg font-medium transition-colors">
+                <button type="button" disabled={saving} onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg font-medium transition-colors">
                   Anulează
                 </button>
-                <button type="submit" className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg font-medium transition-colors shadow-sm">
+                <button type="submit" disabled={saving || categoryState !== 'ready'} className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg font-medium transition-colors shadow-sm">
                   Salvează
                 </button>
               </div>
@@ -274,9 +302,14 @@ export default function RawMaterials() {
 
       <CategoryModal
         isOpen={isCategoryModalOpen}
-        onClose={() => {
+        onClose={changed => {
           setIsCategoryModalOpen(false);
-          loadData();
+          if (!changed) return;
+          if (isModalOpen) {
+            setCategoryState('loading');
+            setCategoryVersion(value => value + 1);
+          }
+          void reload();
         }}
         type="raw_material"
         title="Categorii Materii Prime"

@@ -6,6 +6,7 @@ export const CLOUD_FRESHNESS_WINDOW_MS = 20 * 60 * 1000;
 export type CloudSyncHealth = 'disconnected' | 'healthy' | 'stale' | 'error';
 
 export interface UploadedFileMetadata {
+  trashed?: boolean | null;
   id?: string | null;
   name?: string | null;
   mimeType?: string | null;
@@ -52,4 +53,15 @@ export function evaluateCloudSyncHealth(input: {
   const nowMs = input.nowMs ?? Date.now();
   if (!Number.isFinite(modifiedMs) || modifiedMs > nowMs + 5 * 60 * 1000) return 'stale';
   return nowMs - modifiedMs <= CLOUD_FRESHNESS_WINDOW_MS ? 'healthy' : 'stale';
+}
+
+// Leave room for the next ten-minute cycle and one minute of upload jitter.
+// Do not extend freshness by assigning a new timestamp to an old file.
+export function reusableAutomaticBackup(metadata: UploadedFileMetadata,
+  expected: Parameters<typeof assertUploadedFileMatches>[1], now = Date.now()) {
+  if (metadata.trashed !== false) return null;
+  const age = now - Date.parse(metadata.modifiedTime ?? '');
+  if (!Number.isFinite(age) || age < 0 || age > CLOUD_FRESHNESS_WINDOW_MS - 11 * 60_000) return null;
+  try { return assertUploadedFileMatches(metadata, expected); }
+  catch { return null; }
 }

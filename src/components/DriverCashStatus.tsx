@@ -1,5 +1,5 @@
 import { isStaleDriverReceipt, reviewDriverReceipt } from '../shared/driverCashRevision';
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {api} from '../shared/api';
 export function DriverCashStatus({writer,onChanged}:{writer:boolean;onChanged:()=>Promise<void>}) {
   const [status,setStatus]=useState<any>(null);
@@ -8,14 +8,32 @@ export function DriverCashStatus({writer,onChanged}:{writer:boolean;onChanged:()
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [references,setReferences]=useState<Record<string,string>>({});
+  const serial=useRef(0);
+  const [pollFailed,setPollFailed]=useState(false);
   useEffect(()=>{
     let active=true;
-    const refresh=()=>api.dailyCash.getDriverCashStatus().then(value=>{if(active) setStatus(value);}).catch(()=>{if(active)setError('Declarațiile șoferilor nu au putut fi încărcate.');});
-    refresh();const timer=setInterval(()=>{refresh();void onChanged();},15000);
-    return()=>{active=false;clearInterval(timer);};
+    let timer:ReturnType<typeof setTimeout>;
+    let revision:string|undefined;
+    async function refresh(initial=false) {
+      const request=serial.current;
+      try {
+        const value=await api.dailyCash.getDriverCashStatus(revision);
+        if (!active || request!==serial.current) return;
+        if(value.unchanged) setStatus((last:any)=>last && last.syncing!==value.syncing ? {...last,syncing:value.syncing} : last);
+        else {
+          setStatus(value);
+          if (!initial) await onChanged();
+          revision=value.revision;
+        }
+        if (active) setPollFailed(false);
+      } catch { if (active) {revision=undefined;setPollFailed(true);} }
+      finally { if(active) timer=setTimeout(refresh,15000); }
+    }
+    void refresh(true);
+    return()=>{active=false;clearTimeout(timer);};
   },[onChanged]);
   async function action(work:()=>Promise<unknown>) {
-    if(busy)return;setBusy(true);setError('');
+    if(busy)return;serial.current++;setBusy(true);setError('');
     try {await work();setEditing(null);await onChanged();setStatus(await api.dailyCash.getDriverCashStatus());}
     catch(e:any){
       if (isStaleDriverReceipt(e)) {
@@ -25,15 +43,16 @@ export function DriverCashStatus({writer,onChanged}:{writer:boolean;onChanged:()
         catch { setError('Lista încasărilor nu a putut fi actualizată. Reîncarcă pagina.'); }
       } else setError(e?.message||'Operația necesită verificare.');
     }
-    finally{setBusy(false);}
+    finally{serial.current++;setBusy(false);}
   }
-  if(!status)return error?<p role="alert" className="text-red-700">{error}</p>:null;
+  const pollError=pollFailed?'Declarațiile șoferilor nu au putut fi actualizate.':'';
+  if(!status)return error||pollError?<p role="alert" className="text-red-700">{error||pollError}</p>:null;
   return <section className="mb-4 rounded-xl border border-slate-200 bg-white p-4">
     <div className="flex items-center justify-between gap-3"><h2 className="font-semibold">Declarații din aplicația șoferilor</h2>
       {writer&&<button disabled={busy} aria-busy={busy} onClick={()=>void action(api.dailyCash.syncDriverCash)} className="text-sm text-blue-700 disabled:opacity-60">{busy?'Se sincronizează…':'Sincronizează acum'}</button>}
     </div>
     {busy&&<p role="status" className="mt-2 text-sm text-blue-700">Sincronizarea este în curs. Încasările salvate se păstrează; rezultatul se actualizează automat.</p>}
-    {(error||status.error)&&<p role="alert" className="mt-2 text-sm text-red-700">{error||status.error}</p>}
+    {(error||pollError||status.error)&&<p role="alert" className="mt-2 text-sm text-red-700">{error||pollError||status.error}</p>}
     {status.reviews?.map((r:any)=><div key={r.operation_id} className="mt-2 rounded bg-amber-50 p-3 text-sm">
       <p>{JSON.parse(r.result).driver_name} · {JSON.parse(r.result).store_name} · £{(JSON.parse(r.request).amount_pence/100).toFixed(2)} · {r.manualRoot?'Corectare a unei încasări înregistrate manual. Verifică înregistrarea manuală.':'Posibilă încasare introdusă manual. Importul este oprit pentru verificare.'}</p>
       {writer&&r.decision==='pending'&&<div className="mt-2 flex flex-wrap gap-3">

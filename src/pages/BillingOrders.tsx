@@ -248,14 +248,20 @@ export function BillingOrders() {
     setPendingOrderAction(order);
   };
 
+  const assignedInvoice = async (order: any) => {
+    const id = Number(order.assignedInvoiceId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error('Factura nu a fost găsită.');
+    const invoice = await api.billing.getInvoice(id);
+    if (invoice?.invoice_number !== order.assignedInvoiceNumber) throw new Error('Factura nu a fost găsită.');
+    return invoice;
+  };
+
   const confirmOrderInvoiceAction = async (value: string) => {
     const order = pendingOrderAction;
     if (!order?.assignedInvoiceNumber) return;
     if (testMode) {
       try {
-        const allInvoices = await api.billing.getInvoices();
-        const inv = allInvoices.find((item: any) => item.invoice_number === order.assignedInvoiceNumber);
-        if (!inv) throw new Error('Factura nu a fost găsită.');
+        const inv = await assignedInvoice(order);
         const result = await api.billing.deleteTestInvoice(inv.id, value);
         setSyncResult((previous: any) => ({
           ...previous,
@@ -277,9 +283,7 @@ export function BillingOrders() {
       return;
     }
     try {
-      const allInvoices = await api.billing.getInvoices();
-      const inv = allInvoices.find((item: any) => item.invoice_number === order.assignedInvoiceNumber);
-      if (!inv) throw new Error('Factura nu a fost găsită.');
+      const inv = await assignedInvoice(order);
       await api.billing.cancelInvoice(inv.id, value);
 
       setSyncResult((previous: any) => ({

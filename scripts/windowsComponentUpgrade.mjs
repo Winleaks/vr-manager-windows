@@ -102,14 +102,33 @@ if (mode==='components') {
   const store=createStore(base,path.join(home,'component-updates'),fs.readFileSync(path.join(target,'resources','hub-component-public.pem')));
   store.start();
   const update=store.plan(JSON.parse(fs.readFileSync('component-build/assets/component-channel.json')));
+  const fingerprint = file => {
+    const stat = fs.statSync(file,{bigint:true});
+    return [stat.ino,stat.mtimeNs,hash(fs.readFileSync(file))];
+  };
+  const installed = new Map([exe,dbPath,...update.local.values()].map(file=>[file,fingerprint(file)]));
+  const transferredHashes = new Set();
   await store.stage(update,async file=>{
+    assert.ok(!update.local.has(file.hash) && !transferredHashes.has(file.hash),'Duplicate component transfer');
+    transferredHashes.add(file.hash);
     if(file.origin===version)return fs.readFileSync(path.join('component-build/assets','component-'+file.hash));
     const r=await fetch('https://github.com/Winleaks/vr-manager-windows/releases/download/v'+file.origin+'/component-'+file.hash);
     assert.ok(r.ok);return Buffer.from(await r.arrayBuffer());
   },()=>{});
   store.activate(version);
+  for(const [file,initial] of installed) assert.deepEqual(fingerprint(file),initial,'Original file changed during activation: '+path.basename(file));
+  console.log('Verified unchanged source files:',installed.size,'unique downloads:',transferredHashes.size);
   await launch('writer',version,true);
   await launch('viewer',version,true);
+  for (const [file,initial] of installed) {
+    if (file !== dbPath) assert.deepEqual(fingerprint(file),initial,'Installed program file changed after restart');
+  }
+  const verified=new DatabaseSync(dbPath,{readOnly:true});
+  assert.equal(verified.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  const invoice=verified.prepare('SELECT total_amount,paid_amount FROM invoices WHERE id=991').get();
+  assert.equal(invoice.total_amount,100);
+  assert.equal(invoice.paid_amount,60);
+  verified.close();
   console.log('COMPONENT_SMOKE '+JSON.stringify({transferredBytes:update.bytes}));
 } else {
 install(path.join('release','VR-Hub-Management-Setup-'+version+'.exe'));

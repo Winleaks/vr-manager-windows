@@ -39,10 +39,11 @@ export const desktopApi = {
       ipcRenderer.invoke('save-recipe', productId, batchSize, notes, items),
   },
   productions: {
+    getDashboardSummary: () => ipcRenderer.invoke('get-dashboard-summary'),
     pastryReport: (day:string):Promise<OfficeSnapshot> => ipcRenderer.invoke('get-pastry-report',day),
     pastryEdit: (entry:EditRequest):Promise<void> => ipcRenderer.invoke('edit-pastry-declaration',entry),
     pastryPost: (entry:StockEntry):Promise<void> => ipcRenderer.invoke('post-pastry-stock',entry),
-    getAll: () => ipcRenderer.invoke('get-productions'),
+    getAll: (day?: string) => ipcRenderer.invoke('get-productions', day),
     add: (productId: number, quantity: number, date: string, notes: string) =>
       ipcRenderer.invoke('add-production', productId, quantity, date, notes),
   },
@@ -52,6 +53,7 @@ export const desktopApi = {
       ipcRenderer.invoke('adjust-stock', rawMaterialId, newStock, reason),
   },
   system: {
+    getPdfFonts: (): Promise<typeof import('../src/utils/fonts/fontData.mts')> => ipcRenderer.invoke('system:getPdfFonts'),
     rendererReady: () => ipcRenderer.invoke('system:rendererReady'),
     getAppVersion: () => ipcRenderer.invoke('system:getAppVersion'),
     saveFile: (options: { buffer: Uint8Array; defaultPath: string; filters: any[] }) =>
@@ -111,7 +113,7 @@ export const desktopApi = {
   },
   dailyCash: {
     getDriverCollectionsReport: (start: string, end: string, driverId: number): Promise<import('../src/shared/driverCollections').DriverCollectionsReport> => ipcRenderer.invoke('get-driver-collections-report', start, end, driverId),
-    getDriverCashStatus: () => ipcRenderer.invoke('driver-cash-status'),
+    getDriverCashStatus: (previous?: string) => ipcRenderer.invoke('driver-cash-status', previous),
     correctDriverReceipt: (data: {rootId:string;amount:number;expectedRevision:number}) => ipcRenderer.invoke('driver-cash-correct',data),
     wakeDriverCashSync: () => ipcRenderer.invoke('driver-cash-wake'),
     resolveDriverCashReview: (operation:string,decision:'distinct'|'manual',cashId?:number) => ipcRenderer.invoke('driver-cash-review',operation,decision,cashId),

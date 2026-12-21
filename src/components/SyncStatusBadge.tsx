@@ -26,15 +26,11 @@ export function SyncStatusBadge() {
     }).catch(() => {});
     refresh();
 
-    const unsubscribeStatus = api.system.onDatabaseReplicaUpdated(() => {
-      window.location.reload();
-    });
     const unsubscribeBackup = api.system.onBackupCompleted(() => {
       refresh();
     });
 
     return () => {
-      if (typeof unsubscribeStatus === 'function') unsubscribeStatus();
       if (typeof unsubscribeBackup === 'function') unsubscribeBackup();
     };
   }, []);

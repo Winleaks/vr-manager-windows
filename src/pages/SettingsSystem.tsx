@@ -86,7 +86,7 @@ export function SettingsSystem() {
     try {
       const status = await api.system.getCloudStatus();
       if (status) setCloudStatus(status);
-    } catch (e) {}
+    } catch {}
   };
 
   const handleConnectGoogleDrive = async () => {
@@ -136,7 +136,7 @@ export function SettingsSystem() {
     setDeviceRole(role);
     if (role === 'viewer' && cloudStatus.isConnected) {
       const result = await api.system.syncViewerNow();
-      if (result.updated) window.location.reload();
+      if (!result.success) notify(result.error || 'Actualizarea din Google Drive a eșuat.');
     }
   };
 
@@ -144,9 +144,8 @@ export function SettingsSystem() {
     setIsSyncingCloud(true);
     try {
       const result = await api.system.syncViewerNow();
-      if (result.updated) {
-        window.location.reload();
-      } else if (!result.success) {
+      if (result.updated) return; // App receives database-replica-updated.
+      if (!result.success) {
         notify(result.error || 'Actualizarea din Google Drive a eșuat.');
       } else {
         notify('Baza locală este deja la zi.');

@@ -59,7 +59,7 @@ export function getUpdateState() {
 export function checkForUpdates() {
   initializeUpdater();
   if (checkInFlight) return checkInFlight;
-  if (downloadInFlight || updateState.snapshot().status === 'downloaded') return Promise.resolve(updateState.snapshot());
+  if (downloadInFlight || updateState.snapshot().status === 'downloaded') return Promise.resolve(broadcast());
   updateState.checking();
   broadcast();
   checkInFlight = (async () => {
@@ -114,13 +114,14 @@ export function installUpdate() {
   if (updateState.snapshot().status !== 'downloaded') {
     throw new Error('Actualizarea nu a fost încă descărcată.');
   }
-  if (!confirmInstall()) throw new Error('Instalarea a fost amânată. Hub rămâne deschis.');
+  if (!confirmInstall()) return false;
   try {
     if (componentDownload && componentRuntime) {
       componentRuntime.activate();
       app.relaunch();
       app.quit();
     } else autoUpdater.quitAndInstall(false, true);
+    return true;
   }
   catch (error) { cancelInstallApproval(); throw error; }
 }

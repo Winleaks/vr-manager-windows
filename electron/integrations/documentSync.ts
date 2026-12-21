@@ -1,3 +1,4 @@
+import { ensureNormalBillingVisibility } from '../protectedRegistry/service';
 import {driverCashHasPriority} from './driverCashQueue';
 import { app } from 'electron';
 import fs from 'node:fs';
@@ -15,6 +16,7 @@ import { normalBillingReadDatabase, normalBillingVisibilityReady } from '../data
 import type { DocumentSyncStatus } from '../../src/shared/documentSyncTypes';
 
 let running = false;
+let retryRequested = false;
 let workerError: string | null = null;
 
 export function getDocumentSyncStatus(): DocumentSyncStatus {
@@ -70,13 +72,14 @@ export async function syncCreditNoteDocument(id: number) {
 
 export async function syncPendingDocuments() {
   if (running || getDeviceRole() !== 'writer') return;
+  const connection = db;
+  const current = () => connection === db && connection.open && getDeviceRole() === 'writer';
   running = true;
   try {
     await waitForDatabaseReady();
-    if (getDeviceRole() !== 'writer' || !isDocumentDriveConnected()) return;
-    const { ensureNormalBillingVisibility } = await import('../protectedRegistry/service');
+    if (!current() || !isDocumentDriveConnected()) return;
     await ensureNormalBillingVisibility();
-    const connection = db;
+    if (!current()) return;
     workerError = null;
     for (const item of dueDocuments(normalBillingReadDatabase(connection))) {
       if(driverCashHasPriority()) return;
@@ -87,10 +90,15 @@ export async function syncPendingDocuments() {
       if (item.kind === 'invoice') await uploadInvoicePdf(item.document_id);
       else await syncCreditNoteDocument(item.document_id);
     }
-    if(getDeviceRole()==='writer' && connection===db && connection.open) await cleanupPublishedInvoiceCopies();
+    if (current() && isDocumentDriveConnected()) await cleanupPublishedInvoiceCopies();
   } catch {
-    workerError = 'Sincronizarea documentelor nu s-a finalizat. Documentele rămân în așteptare; reîncearcă din acest panou.';
-  } finally { running = false; }
+    if (current()) workerError = 'Sincronizarea documentelor nu s-a finalizat. Documentele rămân în așteptare; reîncearcă din acest panou.';
+  } finally {
+    running = false;
+    const retry = retryRequested;
+    retryRequested = false;
+    if (retry && current() && isDocumentDriveConnected()) await syncPendingDocuments();
+  }
 }
 
 export function retryPendingDocuments() {
@@ -101,7 +109,8 @@ export function retryPendingDocuments() {
     retryInvoiceCopyCleanup(db);
   }
   workerError = null;
-  void syncPendingDocuments();
+  if (running) retryRequested = true;
+  else void syncPendingDocuments();
   return getDocumentSyncStatus();
 }
 

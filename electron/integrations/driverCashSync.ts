@@ -1,3 +1,4 @@
+import { applyRoutedDriverCash } from '../protectedRegistry/service';
 import { staleDriverReceipt } from '../../src/shared/driverCashRevision.ts';
 import {decideManualReview,manualCashCandidates,manuallyResolvedRoot} from '../database/driverCashReview';
 import {validateCashPage,setDriverCashPriority} from './driverCashQueue';
@@ -20,7 +21,13 @@ let notificationWake: (() => void) | undefined;
 export function syncDriverCash() {
   requested=true;
   if (running) return running;
-  running = (async()=>{do {requested=false;await run();} while(requested);})().finally(()=>{running=undefined;setDriverCashPriority(false);});
+  const original = db, generation = environmentGeneration;
+  running = (async () => {
+    do {
+      requested = false;
+      await run();
+    } while (requested && db === original && original.open && generation === environmentGeneration);
+  })().finally(() => { running = undefined; setDriverCashPriority(false); });
   return running;
 }
 export function sourceId() {
@@ -48,11 +55,13 @@ async function run() {
     if (!current()) return;
     try { await client.request('driver.cash.correct',JSON.parse(row.payload),row.operation_id); }
     catch (error) {
+      if (!current()) return;
       if ((error as any)?.retryable === false) db.prepare("UPDATE driver_cash_office_outbox SET state='CONFLICT',last_error=? WHERE operation_id=?")
         .run('Corectarea s-a suprapus cu o altă operație. Reîncarcă încasările.',row.operation_id);
       else throw error;
     }
   }
+  if (!current()) return;
   const cursor = Number((db.prepare("SELECT value FROM app_settings WHERE key='driver_cash_cursor'").get() as any)?.value || 0);
   const deferredAtStart = db.prepare('SELECT operation_id FROM driver_cash_delivery_retries').all() as Array<{operation_id:string}>;
   const observedOperations = new Set<string>();
@@ -101,7 +110,7 @@ async function run() {
     skipRoot:root=>blocked.has(root) || Boolean(db.prepare('SELECT 1 FROM driver_cash_delivery_retries WHERE root_id=? AND next_attempt_ms>?').get(root,Date.now())),
     defer:command=>{deferDriverCash(db,command);blocked.add(command.root_operation_id);},
     completed:operation=>{db.prepare('DELETE FROM driver_cash_delivery_retries WHERE operation_id=?').run(operation);},
-    apply:async command=>(await import('../protectedRegistry/service')).applyRoutedDriverCash(command),
+    apply:async command=>applyRoutedDriverCash(command),
     ack:(payload,key)=>client.request('driver.cash.ack',{...payload,protocol_version:2},key),
   });
   if (incoming.length && current()) void publishBilling();
@@ -125,18 +134,36 @@ export async function correctHubDriverCash(transactionId: number | string, amoun
   if (!row) throw new Error('Încasarea nu există.');
   if (row.revision!==expectedRevision) throw new Error(staleDriverReceipt);
   const previous = db.prepare('SELECT * FROM driver_cash_office_outbox WHERE root_id=?').get(row.root_id) as any;
+  const operation = previous?.operation_id ?? randomUUID();
   if (previous) {
     if (JSON.parse(previous.payload).amount_pence!==Math.round(amount*100)) throw new Error('Există deja o corectare în așteptare.');
   } else {
-    const operation = randomUUID();
     const payload = {source_id:sourceId(),operation_id:operation,root_operation_id:row.root_id,previous_operation_id:row.latest_operation_id,
       expected_revision:row.revision,recorded_at_ms:Date.now(),amount_pence:Math.round(amount*100)};
     db.prepare('INSERT INTO driver_cash_office_outbox(root_id,operation_id,payload) VALUES(?,?,?)').run(row.root_id,operation,JSON.stringify(payload));
   }
-  await syncDriverCash();
-  const stillPending = db.prepare('SELECT state FROM driver_cash_office_outbox WHERE root_id=?').get(row.root_id) as any;
-  if (stillPending?.state==='CONFLICT') throw new Error('Corectarea necesită verificare. Există o operație concurentă.');
-  return true;
+  // syncDriverCash schedules another pass when a correction arrives mid-batch.
+  const connection = db, generation = environmentGeneration;
+  const assertCurrent = () => {
+    if (!connection.open || db !== connection || generation !== environmentGeneration || getDeviceRole() !== 'writer') throw Error('Reverifică încasarea pe Writer.');
+  };
+  const lookup = connection.prepare('SELECT state FROM driver_cash_office_outbox WHERE operation_id=?');
+  let syncError: unknown;
+  try {
+    await syncDriverCash();
+    assertCurrent();
+  } catch (error) {
+    // A lost acknowledgement can arrive after the correction has already committed.
+    syncError = error;
+  }
+  assertCurrent();
+  const processed = connection.prepare('SELECT state FROM driver_cash_operations WHERE operation_id=?').get(operation) as {state:string} | undefined;
+  if (processed?.state === 'PROCESSED') return true;
+  const queued = lookup.get(operation) as {state:string} | undefined;
+  if (queued?.state === 'CONFLICT' || processed?.state === 'CONFLICT') throw new Error('Corectarea necesită verificare. Există o operație concurentă.');
+  if (queued) throw new Error('Corectarea este salvată local și în așteptarea confirmării. Nu repeta operația.');
+  if (syncError) throw syncError;
+  throw new Error('Starea corectării nu a putut fi confirmată. Verifică încasările.');
 }
 export function wakeDriverCashSync() { notificationWake?.(); }
 export function bindDriverCashWake(wake: (() => void) | undefined) { notificationWake = wake; }
@@ -172,8 +199,9 @@ function saveCursor(sequence: number) {
   db.prepare("INSERT INTO app_settings(key,value) VALUES('driver_cash_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(Math.max(old,sequence)));
 }
 function setSyncError(error: string | null) {
-  db.prepare("INSERT INTO app_settings(key,value) VALUES('driver_cash_sync_error',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(error?.slice(0,500)??null);
+  db.prepare("INSERT INTO app_settings(key,value) VALUES('driver_cash_sync_error',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value IS NOT excluded.value").run(error?.slice(0,500)??null);
 }
+export const isDriverCashRunning = () => Boolean(running);
 export function driverCashStatus() {
   return {error:(db.prepare("SELECT value FROM app_settings WHERE key='driver_cash_sync_error'").get() as any)?.value??null,
     reviews:db.prepare("SELECT o.operation_id,o.request,o.result,r.decision FROM driver_cash_reviews r JOIN driver_cash_operations o USING(operation_id) WHERE o.state<>'PROCESSED'").all().map((r:any)=>({...r,candidates:manualCashCandidates(db,JSON.parse(r.request)),manualRoot:manuallyResolvedRoot(db,JSON.parse(r.request).root_operation_id)})),

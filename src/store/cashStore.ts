@@ -1,9 +1,10 @@
 import { create } from 'zustand';
+import { notify } from '../utils/feedback';
 import { api } from '../shared/api';
 
 interface CashStore {
   activeDay: any;
-  transactions: any[]; // These remain the active day transactions (for Modals)
+  revision: number;
   drivers: any[];
   employees: any[];
   products: any[];
@@ -13,11 +14,18 @@ interface CashStore {
   closeModal: () => void;
   setDateFilter: (startDate: string, endDate: string) => void;
   loadData: () => Promise<void>;
+  refreshDay: (stockChanged?: boolean) => Promise<void>;
 }
+
+// Day-only refreshes must not cancel pending catalog reads.
+let latestDay = 0;
+let latestCatalog = 0;
+let latestProducts = 0;
+const activeRows = (rows: any[]) => rows.filter(row => row.is_active);
 
 export const useCashStore = create<CashStore>((set) => ({
   activeDay: null,
-  transactions: [],
+  revision: 0,
   drivers: [],
   employees: [],
   products: [],
@@ -28,23 +36,42 @@ export const useCashStore = create<CashStore>((set) => ({
   },
   openModal: (type) => set({ isModalOpen: type }),
   closeModal: () => set({ isModalOpen: null }),
-  setDateFilter: (startDate, endDate) => set({ dateFilter: { startDate, endDate } }),
-  loadData: async () => {
-    const day = await api.dailyCash.getActiveDay();
-    let trans = [];
-    if (day) {
-      trans = await api.dailyCash.getTransactions(day.id);
+  setDateFilter: (startDate, endDate) => set(state =>
+    state.dateFilter.startDate === startDate && state.dateFilter.endDate === endDate
+      ? state : { dateFilter: { startDate, endDate } }),
+  refreshDay: async (stockChanged = false) => {
+    const dayRequest = ++latestDay;
+    const productRequest = stockChanged ? ++latestProducts : null;
+    // The write already committed. A failed read must not invite a second payment.
+    const [day, products] = await Promise.allSettled([
+      api.dailyCash.getActiveDay(),
+      stockChanged ? api.finishedProducts.getAll() : null,
+    ]);
+    const applyDay = dayRequest === latestDay;
+    const applyProducts = productRequest === latestProducts;
+    if (!applyDay && !applyProducts) return;
+    if ((applyDay && day.status === 'rejected') || (applyProducts && products.status === 'rejected')) {
+      notify('Operațiunea a fost salvată. Redeschide Casa pentru a verifica soldul și stocul.');
     }
-    const dr = await api.drivers.getAll();
-    const emp = await api.employees.getAll();
-    const prod = await api.finishedProducts.getAll();
-    
-    set({
-      activeDay: day,
-      transactions: trans,
-      drivers: dr.filter((d: any) => d.is_active),
-      employees: emp.filter((e: any) => e.is_active),
-      products: prod.filter((p: any) => p.is_active)
-    });
+    set(state => ({
+      ...(applyDay && { activeDay: day.status === 'fulfilled' ? day.value : null, revision: state.revision + 1 }),
+      ...(applyProducts && { products: products.status === 'fulfilled' ? activeRows(products.value) : [] }),
+    }));
+  },
+  loadData: async () => {
+    const dayRequest = ++latestDay;
+    const catalogRequest = ++latestCatalog;
+    const productRequest = ++latestProducts;
+    const [day, drivers, employees, products] = await Promise.all([
+      api.dailyCash.getActiveDay(), api.drivers.getAll(),
+      api.employees.getAll(), api.finishedProducts.getAll(),
+    ]);
+    if (catalogRequest !== latestCatalog) return;
+    set(state => ({
+      ...(dayRequest === latestDay && { activeDay: day, revision: state.revision + 1 }),
+      ...(productRequest === latestProducts && { products: activeRows(products) }),
+      drivers: activeRows(drivers),
+      employees: activeRows(employees),
+    }));
   }
 }));

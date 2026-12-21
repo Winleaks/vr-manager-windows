@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { api } from '../shared/api';
 import { BilingualProductName } from '../components/BilingualProductName';
-import { exportToExcel, exportToPDF } from '../utils/exports';
+import { notify } from '../utils/feedback';
 import { Package, AlertTriangle, TrendingUp, Download } from 'lucide-react';
 
 export default function Dashboard() {
@@ -11,37 +11,29 @@ export default function Dashboard() {
     productionsToday: 0
   });
 
-  const [rawMaterials, setRawMaterials] = useState<any[]>([]);
-  const [productions, setProductions] = useState<any[]>([]);
-
+  const [alertItems, setAlertItems] = useState<any[]>([]);
+  const [error, setError] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
-    loadDashboardData();
+    let active = true;
+    api.productions.getDashboardSummary().then(({ alertItems, ...counts }) => {
+      if (active) { setStats(counts); setAlertItems(alertItems); setLoaded(true); }
+    }).catch(() => { if (active) setError(true); });
+    return () => { active = false; };
   }, []);
 
-  const loadDashboardData = async () => {
-    try {
-      const rm = await api.rawMaterials.getAll();
-      const prod = await api.productions.getAll();
-      
-      setRawMaterials(rm);
-      setProductions(prod);
-
-      const alerts = rm.filter((r: any) => r.current_stock <= r.minimum_stock);
-      const todayStr = new Date().toISOString().slice(0, 10);
-      const todayProd = prod.filter((p: any) => p.production_date === todayStr);
-
-      setStats({
-        totalRawMaterials: rm.length,
-        alerts: alerts.length,
-        productionsToday: todayProd.length
-      });
-    } catch (err) {
-      console.error("Error loading dashboard data", err);
-    }
+  const [exporting, setExporting] = useState(false);
+  const runExport = async (work: () => Promise<void>) => {
+    if (exporting) return;
+    setExporting(true);
+    try { await work(); }
+    catch { notify('Exportul nu a putut fi generat. Încearcă din nou.'); }
+    finally { setExporting(false); }
   };
 
-  const handleExportInventarExcel = () => {
-    const data = rawMaterials.map(rm => ({
+  const handleExportInventarExcel = async () => {
+    const [rawMaterials, { exportToExcel }] = await Promise.all([api.rawMaterials.getAll(), import('../utils/exports')]);
+    const data = rawMaterials.map((rm: any) => ({
       'ID': rm.id,
       'Denumire': rm.name,
       'Categorie': rm.category_name || 'N/A',
@@ -50,12 +42,13 @@ export default function Dashboard() {
       'Unitate': rm.unit,
       'Status': rm.current_stock <= rm.minimum_stock ? 'ALERTĂ' : 'OK'
     }));
-    exportToExcel(data, `Inventar_${new Date().toISOString().slice(0, 10)}`);
+    await exportToExcel(data, `Inventar_${new Date().toISOString().slice(0, 10)}`);
   };
 
-  const handleExportInventarPDF = () => {
+  const handleExportInventarPDF = async () => {
+    const [rawMaterials, { exportToPDF }] = await Promise.all([api.rawMaterials.getAll(), import('../utils/exports')]);
     const headers = ['Name', 'Category', 'Current Stock', 'Minimum Stock', 'Unit', 'Status'];
-    const data = rawMaterials.map(rm => [
+    const data = rawMaterials.map((rm: any) => [
       rm.name,
       rm.category_name || '-',
       rm.current_stock.toString(),
@@ -63,33 +56,37 @@ export default function Dashboard() {
       rm.unit,
       rm.current_stock <= rm.minimum_stock ? 'ALERT' : 'OK'
     ]);
-    exportToPDF(headers, data, `Inventory_${new Date().toISOString().slice(0, 10)}`, 'Raw Materials Inventory Report');
+    await exportToPDF(headers, data, `Inventory_${new Date().toISOString().slice(0, 10)}`, 'Raw Materials Inventory Report');
   };
 
-  const handleExportProductieExcel = () => {
-    const data = productions.map(p => ({
+  const handleExportProductieExcel = async () => {
+    const [productions, { exportToExcel }] = await Promise.all([api.productions.getAll(), import('../utils/exports')]);
+    const data = productions.map((p: any) => ({
       'Data': p.production_date,
       'Produs Finit': p.product_name,
       'Cantitate': p.quantity_produced,
       'UM': p.production_unit,
       'Note': p.notes || ''
     }));
-    exportToExcel(data, `Productie_${new Date().toISOString().slice(0, 10)}`);
+    await exportToExcel(data, `Productie_${new Date().toISOString().slice(0, 10)}`);
   };
 
-  const handleExportProductiePDF = () => {
+  const handleExportProductiePDF = async () => {
+    const [productions, { exportToPDF }] = await Promise.all([api.productions.getAll(), import('../utils/exports')]);
     const headers = ['Date', 'Finished Product', 'Quantity Produced', 'Unit', 'Notes'];
-    const data = productions.map(p => [
+    const data = productions.map((p: any) => [
       p.production_date,
       p.product_name,
       p.quantity_produced.toString(),
       p.production_unit,
       p.notes || ''
     ]);
-    exportToPDF(headers, data, `Production_${new Date().toISOString().slice(0, 10)}`, 'Production Report');
+    await exportToPDF(headers, data, `Production_${new Date().toISOString().slice(0, 10)}`, 'Production Report');
   };
 
-  const alertItems = rawMaterials.filter((r: any) => r.current_stock <= r.minimum_stock);
+  if (error) return <p role="alert">Datele din Dashboard nu au putut fi încărcate.</p>;
+
+  if (!loaded) return <p role="status">Se încarcă datele…</p>;
 
   return (
     <div className="space-y-8">
@@ -215,13 +212,13 @@ export default function Dashboard() {
           <p className="text-slate-500 text-sm mb-6">Descarcă stadiul curent al stocului pentru materii prime.</p>
           <div className="flex gap-3">
             <button 
-              onClick={handleExportInventarExcel}
+              disabled={exporting} onClick={() => void runExport(handleExportInventarExcel)}
               className="flex-1 flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 text-white py-2.5 rounded-lg font-medium transition-colors"
             >
               <Download size={18} /> Excel
             </button>
             <button 
-              onClick={handleExportInventarPDF}
+              disabled={exporting} onClick={() => void runExport(handleExportInventarPDF)}
               className="flex-1 flex items-center justify-center gap-2 bg-rose-600 hover:bg-rose-700 text-white py-2.5 rounded-lg font-medium transition-colors"
             >
               <Download size={18} /> PDF
@@ -235,13 +232,13 @@ export default function Dashboard() {
           <p className="text-slate-500 text-sm mb-6">Descarcă istoricul complet al producțiilor înregistrate.</p>
           <div className="flex gap-3">
             <button 
-              onClick={handleExportProductieExcel}
+              disabled={exporting} onClick={() => void runExport(handleExportProductieExcel)}
               className="flex-1 flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 text-white py-2.5 rounded-lg font-medium transition-colors"
             >
               <Download size={18} /> Excel
             </button>
             <button 
-              onClick={handleExportProductiePDF}
+              disabled={exporting} onClick={() => void runExport(handleExportProductiePDF)}
               className="flex-1 flex items-center justify-center gap-2 bg-rose-600 hover:bg-rose-700 text-white py-2.5 rounded-lg font-medium transition-colors"
             >
               <Download size={18} /> PDF

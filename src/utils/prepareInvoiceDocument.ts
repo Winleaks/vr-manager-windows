@@ -1,5 +1,4 @@
 import { api } from '../shared/api';
-import { generateInvoicePDF } from './pdfGenerator';
 
 // Read SQLite again: an imported order can be older than a manual correction.
 export function prepareInvoiceDocument(invoiceId: number, uploadCloud?: false): Promise<Uint8Array>;
@@ -10,6 +9,7 @@ export async function prepareInvoiceDocument(invoiceId: number, uploadCloud = fa
   ]);
   if (invoice.status === 'cancelled') throw new Error('Factura este anulată.');
   if (!invoice.issuer_settings) throw new Error('Snapshotul emitentului facturii lipsește.');
+  const { generateInvoicePDF } = await import('./pdfGenerator');
   const buffer = generateInvoicePDF(
     { ...invoice.issuer_settings, invoiceLogo: sharedSettings.invoiceLogo },
     {

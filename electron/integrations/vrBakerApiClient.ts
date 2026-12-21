@@ -1,3 +1,4 @@
+import { profiling } from '../performance.ts';
 import { resolveVrBakerEntities } from './vrBakerEntities.ts';
 import { createHash, randomUUID } from 'crypto';
 
@@ -75,6 +76,7 @@ export interface VrBakerProduct {
 }
 
 interface RequestOptions {
+  assertCurrent?: () => void;
   fetchImpl?: typeof fetch;
   endpoint?: string;
   timeoutMs?: number;
@@ -258,12 +260,14 @@ export class VrBakerApiClient {
   private readonly endpoint: string;
   private readonly timeoutMs: number;
   private readonly maxAttempts: number;
+  private readonly assertCurrent?: () => void;
   private readonly wait: (milliseconds: number) => Promise<void>;
 
   constructor(token: string, options: RequestOptions = {}) {
     if (typeof token !== 'string' || token.length < 32 || token.length > 512) {
       throw new Error('Tokenul VR Baker API este invalid.');
     }
+    this.assertCurrent = options.assertCurrent;
     this.token = token;
     this.fetchImpl = options.fetchImpl || fetch;
     this.endpoint = options.endpoint || VR_BAKER_API_ENDPOINT;
@@ -279,9 +283,12 @@ export class VrBakerApiClient {
   async request<T>(action: string, payload: Record<string, unknown> = {}, idempotencyKey?: string): Promise<T> {
     let lastError = new Error('VR Baker Platform nu este disponibilă.');
     for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
+      this.assertCurrent?.();
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
       try {
+        const bodyText = JSON.stringify(action==='pastry.edit' ? {action, declaration:payload} : {...payload,action});
+        if (profiling) console.info('[perf:platform-request]', {attempt,bytes:Buffer.byteLength(bodyText)});
         const response = await this.fetchImpl(this.endpoint, {
           method: 'POST',
           headers: {
@@ -291,10 +298,11 @@ export class VrBakerApiClient {
             ...(idempotencyKey ? {'Idempotency-Key': idempotencyKey} : {}),
           },
           // The envelope reserves "action" for routing. The pastry RPC also names its command "action".
-          body: JSON.stringify(action==='pastry.edit' ? {action, declaration:payload} : {...payload,action}),
+          body: bodyText,
           signal: controller.signal,
         });
         const raw = await response.text();
+        if (profiling) console.info('[perf:platform-response]', {status:response.status,bytes:Buffer.byteLength(raw)});
         if (Buffer.byteLength(raw, 'utf8') > MAX_RESPONSE_BYTES) throw new Error('Răspunsul VR Baker este prea mare.');
         let body: any;
         try { body = JSON.parse(raw); } catch { throw new Error('VR Baker a returnat un răspuns invalid.'); }
@@ -316,7 +324,7 @@ export class VrBakerApiClient {
       } finally {
         clearTimeout(timeout);
       }
-      await this.wait(250 * attempt);
+      if (attempt < this.maxAttempts) await this.wait(250 * attempt);
     }
     throw lastError;
   }

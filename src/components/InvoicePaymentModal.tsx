@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Banknote, CheckCircle2, CreditCard, Loader2, X } from 'lucide-react';
 import { format } from 'date-fns';
 import { api } from '../shared/api';
@@ -36,11 +36,12 @@ export function InvoicePaymentModal({
   const [bankName, setBankName] = useState<PaymentBank>('Barclays');
   const [paymentDate, setPaymentDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [notes, setNotes] = useState(`Încasare factura #${invoice.invoice_number}`);
+  const pending = useRef(false);
   const [saving, setSaving] = useState(false);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (saving) return;
+    if (pending.current) return;
     const numericAmount = Number(amount);
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
       notify('Introdu o sumă validă mai mare decât 0.');
@@ -52,6 +53,7 @@ export function InvoicePaymentModal({
       return;
     }
 
+    pending.current = true;
     setSaving(true);
     try {
       await api.billing.recordCompanyPayment({
@@ -65,10 +67,12 @@ export function InvoicePaymentModal({
         notes: notes.trim(),
       });
       notify(`Încasarea pentru factura #${invoice.invoice_number} a fost înregistrată.`);
-      await onSaved();
+      try { await onSaved(); }
+      catch { notify('Încasarea este salvată. Redeschide lista de facturi pentru actualizare.'); }
     } catch (error) {
       notify('Încasarea nu a putut fi înregistrată: ' + (error instanceof Error ? error.message : String(error)));
     } finally {
+      pending.current = false;
       setSaving(false);
     }
   };

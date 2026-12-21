@@ -1,7 +1,9 @@
+import { syncCreditNoteDocument } from '../integrations/documentSync';
+import { scheduleProtectedBillingPublication, forceProtectedBillingPublication } from '../protectedRegistry/service';
 import {startDriverCashSync} from '../integrations/driverCashNotifications';
 import * as billingRepo from '../database/repositories/billingRepo';
 import { updateSharedIssuerSettings } from '../database/sharedIssuerSettings';
-import { isBillingPublishing } from '../integrations/billingPublisher';
+import { isBillingPublishing, retryBillingPublication } from '../integrations/billingPublisher';
 import { handleTrustedIpc as registerTrustedIpc } from './trustedHandler';
 import { normalBillingReadDatabase } from '../database/normalBillingVisibility';
 import { aggregateWeeklyOrders } from '../integrations/weeklyInvoiceImport';
@@ -308,7 +310,7 @@ export function registerBillingHandlers() {
   handleTrustedIpc('billing:applyCompanyCredit', (_, data) => billingRepo.applyCompanyCredit(data));
   handleTrustedIpc('billing:reverseCreditApplication', (_, data) => billingRepo.reverseCreditApplication(data.id, data.reason));
   handleTrustedIpc('billing:prepareCreditNotePdf', async (_, id: number) => {
-    const { syncCreditNoteDocument } = await import('../integrations/documentSync');
+
     return syncCreditNoteDocument(id);
   });
   handleTrustedIpc('billing:openCreditNotePdf', async (_, id: number) => {
@@ -339,13 +341,13 @@ export function registerBillingHandlers() {
     folderId:billingRepo.getAppSetting('invoice_drive_folder_id')||'',
   }; });
   handleTrustedIpc('billing:wakePublication', async () => {
-    const {retryBillingPublication}=await import('../integrations/billingPublisher');retryBillingPublication();
-    const {scheduleProtectedBillingPublication}=await import('../protectedRegistry/service');scheduleProtectedBillingPublication(true,false);
+    retryBillingPublication();
+    scheduleProtectedBillingPublication(true,false);
   });
   handleTrustedIpc('billing:publishNow', async () => {
-    const {retryBillingPublication}=await import('../integrations/billingPublisher');
+
     retryBillingPublication(true);
-    const {forceProtectedBillingPublication}=await import('../protectedRegistry/service');
+
     forceProtectedBillingPublication();
     return {success:true};
   });

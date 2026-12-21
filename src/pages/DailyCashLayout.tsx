@@ -1,5 +1,5 @@
 import { notify } from '../utils/feedback';
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Routes, Route, Link, useLocation, Navigate } from 'react-router-dom';
 import {
   Truck,
@@ -26,7 +26,7 @@ function DailyCashSidebar() {
   const location = useLocation();
   const isActive = (path: string) => location.pathname === path;
 
-  const { activeDay, drivers, employees, products, loadData, isModalOpen, closeModal } = useCashStore();
+  const { activeDay, drivers, employees, products, refreshDay, isModalOpen, closeModal } = useCashStore();
 
   // Form states
   const [inData, setInData] = useState({ category: 'driver_collection', amount: '', reference_id: '', reference_name: '', notes: '' });
@@ -35,14 +35,26 @@ function DailyCashSidebar() {
   const [saleData, setSaleData] = useState({ reference_id: '', reference_name: '', items: [] as {finished_product_id: number, quantity: number, unit_price: number}[] });
   const [currentSaleItem, setCurrentSaleItem] = useState({ finished_product_id: '', quantity: '', unit_price: '' });
   const [saleError, setSaleError] = useState('');
-  const [isSaleSubmitting, setIsSaleSubmitting] = useState(false);
-
-  const receiptBusy = useRef(false);
-  const handleInSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!inData.amount || !activeDay || receiptBusy.current) return;
-    receiptBusy.current = true;
+  const [submitting, setSubmitting] = useState(false);
+  const busy = useRef(false);
+  const submitOnce = async (work: () => Promise<void>) => {
+    if (busy.current) return;
+    busy.current = true;
+    setSubmitting(true);
     try {
+      await work();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Operațiunea nu a putut fi salvată.';
+      if (isModalOpen === 'vanzare') setSaleError(message);
+      notify(message);
+    } finally {
+      busy.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const handleInSubmit = async () => {
+    if (!inData.amount || !activeDay) return;
     await api.dailyCash.addTransaction({
       cash_day_id: activeDay.id,
       type: 'IN',
@@ -54,13 +66,10 @@ function DailyCashSidebar() {
     });
     closeModal();
     setInData({ category: 'driver_collection', amount: '', reference_id: '', reference_name: '', notes: '' });
-    loadData();
-    } catch (error) { notify(error instanceof Error ? error.message : 'Încasarea nu a putut fi salvată.'); }
-    finally { receiptBusy.current = false; }
+    await refreshDay();
   };
 
-  const handleOutSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleOutSubmit = async () => {
     if (!outData.amount || !activeDay) return;
     await api.dailyCash.addTransaction({
       cash_day_id: activeDay.id,
@@ -71,11 +80,10 @@ function DailyCashSidebar() {
     });
     closeModal();
     setOutData({ category: 'purchase', amount: '', notes: '' });
-    loadData();
+    await refreshDay();
   };
 
-  const handleCollectionSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCollectionSubmit = async () => {
     if (!collectionData.amount || !activeDay) return;
     await api.dailyCash.addTransaction({
       cash_day_id: activeDay.id,
@@ -87,7 +95,7 @@ function DailyCashSidebar() {
     });
     closeModal();
     setCollectionData({ name: 'Emi', amount: '', notes: '' });
-    loadData();
+    await refreshDay();
   };
 
   const addSaleItem = () => {
@@ -123,7 +131,6 @@ function DailyCashSidebar() {
   };
 
   const handleSaleSubmit = async () => {
-    if (isSaleSubmitting) return;
     if (saleData.items.length === 0) {
       setSaleError('Adaugă cel puțin un produs pe bon.');
       return;
@@ -140,30 +147,18 @@ function DailyCashSidebar() {
     }
 
     setSaleError('');
-    setIsSaleSubmitting(true);
-    try {
-      await api.dailyCash.addTransaction({
-        cash_day_id: activeDay.id,
-        type: 'IN',
-        category: 'direct_sale',
-        amount: totalAmount,
-        reference_id: saleData.reference_id ? parseInt(saleData.reference_id) : null,
-        reference_name: saleData.reference_name || null,
-        items: saleData.items
-      });
-
-      closeModal();
-      setSaleData({ reference_id: '', reference_name: '', items: [] });
-      await loadData();
-    } catch (error: unknown) {
-      const message = error instanceof Error && error.message
-        ? error.message
-        : 'Vânzarea nu a putut fi încasată. Verifică datele și încearcă din nou.';
-      setSaleError(message);
-      notify(message);
-    } finally {
-      setIsSaleSubmitting(false);
-    }
+    await api.dailyCash.addTransaction({
+      cash_day_id: activeDay.id,
+      type: 'IN',
+      category: 'direct_sale',
+      amount: totalAmount,
+      reference_id: saleData.reference_id ? parseInt(saleData.reference_id) : null,
+      reference_name: saleData.reference_name || null,
+      items: saleData.items
+    });
+    setSaleData({ reference_id: '', reference_name: '', items: [] });
+    await refreshDay(true);
+    closeModal();
   };
 
   return (
@@ -226,9 +221,9 @@ function DailyCashSidebar() {
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden text-slate-800">
             <div className="p-5 border-b border-slate-100 bg-emerald-50 flex justify-between items-center">
               <h3 className="font-bold text-emerald-800 flex items-center gap-2"><PlusCircle size={20}/> Înregistrare încasare</h3>
-              <button onClick={closeModal} className="text-slate-400 hover:text-slate-600">&times;</button>
+              <button disabled={submitting} onClick={closeModal} className="text-slate-400 hover:text-slate-600">&times;</button>
             </div>
-            <form onSubmit={handleInSubmit} className="p-5 space-y-4">
+            <form onSubmit={e => { e.preventDefault(); void submitOnce(handleInSubmit); }} className="p-5 space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-500 mb-1">Șofer</label>
                 <select
@@ -261,8 +256,8 @@ function DailyCashSidebar() {
                 />
               </div>
               <div className="pt-2 flex justify-end gap-2">
-                <button type="button" onClick={closeModal} className="px-4 py-2 bg-slate-100 text-slate-600 rounded-lg">Renunță</button>
-                <button type="submit" className="px-4 py-2 bg-emerald-600 text-white font-medium rounded-lg">Încasează</button>
+                <button disabled={submitting} type="button" onClick={closeModal} className="px-4 py-2 bg-slate-100 text-slate-600 rounded-lg">Renunță</button>
+                <button disabled={submitting} type="submit" className="px-4 py-2 bg-emerald-600 text-white font-medium rounded-lg">Încasează</button>
               </div>
             </form>
           </div>
@@ -275,9 +270,9 @@ function DailyCashSidebar() {
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden text-slate-800">
             <div className="p-5 border-b border-slate-100 bg-rose-50 flex justify-between items-center">
               <h3 className="font-bold text-rose-800 flex items-center gap-2"><MinusCircle size={20}/> Plată / Achiziție</h3>
-              <button onClick={closeModal} className="text-slate-400 hover:text-slate-600">&times;</button>
+              <button disabled={submitting} onClick={closeModal} className="text-slate-400 hover:text-slate-600">&times;</button>
             </div>
-            <form onSubmit={handleOutSubmit} className="p-5 space-y-4">
+            <form onSubmit={e => { e.preventDefault(); void submitOnce(handleOutSubmit); }} className="p-5 space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-500 mb-1">Tip Cheltuială</label>
                 <select
@@ -309,8 +304,8 @@ function DailyCashSidebar() {
                 />
               </div>
               <div className="pt-2 flex justify-end gap-2">
-                <button type="button" onClick={closeModal} className="px-4 py-2 bg-slate-100 text-slate-600 rounded-lg">Renunță</button>
-                <button type="submit" className="px-4 py-2 bg-rose-600 text-white font-medium rounded-lg">Plătește</button>
+                <button disabled={submitting} type="button" onClick={closeModal} className="px-4 py-2 bg-slate-100 text-slate-600 rounded-lg">Renunță</button>
+                <button disabled={submitting} type="submit" className="px-4 py-2 bg-rose-600 text-white font-medium rounded-lg">Plătește</button>
               </div>
             </form>
           </div>
@@ -323,9 +318,9 @@ function DailyCashSidebar() {
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden text-slate-800">
             <div className="p-5 border-b border-slate-100 bg-orange-50 flex justify-between items-center">
               <h3 className="font-bold text-orange-800 flex items-center gap-2"><MinusCircle size={20}/> Colectare</h3>
-              <button onClick={closeModal} className="text-slate-400 hover:text-slate-600">&times;</button>
+              <button disabled={submitting} onClick={closeModal} className="text-slate-400 hover:text-slate-600">&times;</button>
             </div>
-            <form onSubmit={handleCollectionSubmit} className="p-5 space-y-4">
+            <form onSubmit={e => { e.preventDefault(); void submitOnce(handleCollectionSubmit); }} className="p-5 space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-500 mb-1">Către cine?</label>
                 <select
@@ -347,8 +342,8 @@ function DailyCashSidebar() {
                 />
               </div>
               <div className="pt-2 flex justify-end gap-2">
-                <button type="button" onClick={closeModal} className="px-4 py-2 bg-slate-100 text-slate-600 rounded-lg">Renunță</button>
-                <button type="submit" className="px-4 py-2 bg-orange-600 text-white font-medium rounded-lg">Salvează</button>
+                <button disabled={submitting} type="button" onClick={closeModal} className="px-4 py-2 bg-slate-100 text-slate-600 rounded-lg">Renunță</button>
+                <button disabled={submitting} type="submit" className="px-4 py-2 bg-orange-600 text-white font-medium rounded-lg">Salvează</button>
               </div>
             </form>
           </div>
@@ -361,10 +356,10 @@ function DailyCashSidebar() {
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden text-slate-800">
             <div className="p-5 border-b border-slate-100 bg-emerald-50 flex justify-between items-center">
               <h3 className="font-bold text-emerald-800 flex items-center gap-2"><ShoppingCart size={20}/> Vânzare Directă</h3>
-              <button onClick={closeModal} className="text-slate-400 hover:text-slate-600">&times;</button>
+              <button disabled={submitting} onClick={closeModal} className="text-slate-400 hover:text-slate-600">&times;</button>
             </div>
 
-            <div className="flex flex-col md:flex-row flex-1 overflow-hidden">
+            <div inert={submitting} className="flex flex-col md:flex-row flex-1 overflow-hidden">
               {/* Partea Stanga: Client & Produse */}
               <div className="w-full md:w-2/3 p-5 border-r border-slate-100 overflow-y-auto space-y-6">
 
@@ -495,11 +490,11 @@ function DailyCashSidebar() {
                   )}
                   <button
                     type="button"
-                    onClick={handleSaleSubmit}
-                    disabled={isSaleSubmitting}
+                    onClick={() => void submitOnce(handleSaleSubmit)}
+                    disabled={submitting}
                     className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 disabled:cursor-wait text-white py-3 rounded-xl font-bold text-lg transition-colors flex justify-center items-center gap-2"
                   >
-                    {isSaleSubmitting ? 'Se înregistrează...' : 'Încasează (Cash)'}
+                    {submitting ? 'Se înregistrează...' : 'Încasează (Cash)'}
                   </button>
                 </div>
               </div>
@@ -513,15 +508,20 @@ function DailyCashSidebar() {
 }
 
 export function DailyCashLayout() {
-  const { loadData } = useCashStore();
-
+  const loadData = useCashStore(state => state.loadData);
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    let current = true;
+    if (!failed) void loadData().then(() => {
+      if (current) setReady(true);
+    }).catch(() => { if (current) setFailed(true); });
+    return () => { current = false; };
+  }, [loadData, failed]);
 
   useEffect(() => {
     const unsubscribeRollover = api.dailyCash.onDayRolledOver(() => {
-      void loadData();
+      void loadData().catch(() => { setReady(false); setFailed(true); });
     });
     const unsubscribeError = api.dailyCash.onDayRolloverError((message) => {
       notify(message);
@@ -532,6 +532,8 @@ export function DailyCashLayout() {
     };
   }, [loadData]);
 
+  if (failed) return <div role="alert" className="p-6">Casa nu a putut fi încărcată. <button onClick={() => setFailed(false)}>Reîncearcă</button> <Link to="/">Hub</Link></div>;
+  if (!ready) return <p role="status" className="p-6">Se încarcă datele casei…</p>;
   return (
     <div className="flex h-screen bg-slate-50 overflow-hidden font-sans">
       <DailyCashSidebar />

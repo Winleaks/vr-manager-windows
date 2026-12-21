@@ -4,7 +4,6 @@ import { AlertCircle, Building2, CheckCircle2, FilePlus2, Loader2, Package, Plus
 import { api } from '../shared/api';
 import { NumericInput } from '../components/NumericInput';
 import { BilingualProductName } from '../components/BilingualProductName';
-import { generateInvoicePDF } from '../utils/pdfGenerator';
 import { calculateOneOffVat, type OneOffVatRate } from '../shared/invoiceVat';
 
 interface ManualLine {
@@ -164,6 +163,7 @@ export function BillingManualInvoice() {
       const sharedSettings = await api.billing.getSettings();
       const invoice = created.invoice;
       if (!invoice?.issuer_settings || !Array.isArray(invoice.items)) throw new Error('Factura nu a putut fi recitită din SQLite.');
+      const { generateInvoicePDF } = await import('../utils/pdfGenerator');
       const buffer = generateInvoicePDF(
         { ...invoice.issuer_settings, invoiceLogo: sharedSettings.invoiceLogo },
         {

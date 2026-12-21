@@ -1,3 +1,4 @@
+import { profiling } from '../performance';
 import {resolveExistingInvoiceFolder,resolveCompanyInvoiceFolder,listInvoiceTree,legacyInvoiceFilenames} from '../integrations/invoiceDriveFolder';
 import { InvoiceDriveDocumentError, updateInvoiceDriveDocument, withInvoiceDriveLock } from '../integrations/invoiceDriveDocument';
 import { syncSingleInvoicePdf, trashConfirmedInvoiceCopy, type InvoicePdfCopy } from '../integrations/singleInvoiceDriveDocument';
@@ -34,6 +35,7 @@ import {
 } from './cloudBackupSelection';
 import {
   assertUploadedFileMatches,
+  reusableAutomaticBackup,
   CLOUD_DATABASE_FOLDER_NAME,
   CLOUD_ROOT_FOLDER_NAME,
   evaluateCloudSyncHealth,
@@ -426,19 +428,21 @@ async function getOrCreateFolder(drive: any, folderName: string, parentId?: stri
   });
 }
 
-async function getDriveStructure(drive: any) {
-  const rootFolderId = await getOrCreateFolder(drive, CLOUD_ROOT_FOLDER_NAME);
-  const dbFolderId = await getOrCreateFolder(drive, CLOUD_DATABASE_FOLDER_NAME, rootFolderId);
+async function getDriveStructure(drive: any, assertCurrent: () => void) {
+  const rootFolderId = await getOrCreateFolder(drive, CLOUD_ROOT_FOLDER_NAME, undefined, assertCurrent);
+  assertCurrent();
+  const dbFolderId = await getOrCreateFolder(drive, CLOUD_DATABASE_FOLDER_NAME, rootFolderId, assertCurrent);
   return { rootFolderId, dbFolderId };
 }
 
 async function listCloudDatabaseFiles(drive: any, dbFolderId?: string | null) {
+  if (profiling) console.info('[perf:drive-list]');
   const parentQuery = dbFolderId ? ` and '${dbFolderId}' in parents` : '';
   const response = await drive.files.list({
     q: `${cloudDatabaseQuery()}${parentQuery}`,
     orderBy: 'modifiedTime desc',
     pageSize: 100,
-    fields: 'files(id,name,version,modifiedTime,md5Checksum,size,parents)',
+    fields: 'files(id,name,version,modifiedTime,md5Checksum,size,parents,trashed)',
   });
   return response.data.files || [];
 }
@@ -547,7 +551,7 @@ async function findFileForUpload(drive: any, filename: string, parentId: string)
 async function fetchUploadedMetadata(drive: any, fileId: string): Promise<UploadedFileMetadata> {
   const response = await drive.files.get({
     fileId,
-    fields: 'id,name,mimeType,parents,modifiedTime,md5Checksum,size',
+    fields: 'id,name,mimeType,parents,modifiedTime,md5Checksum,size,trashed',
   }, documentRequestOptions);
   return response.data;
 }
@@ -807,6 +811,12 @@ export async function deletePrivateCloudFile(folderNames: string[], filename: st
 }
 
 export async function saveToCloud(isAutomatic = false, snapshotPath?: string): Promise<CloudSaveResult> {
+  const connection = db;
+  const assertCurrent = () => {
+    if (db !== connection || !connection.open || getDeviceRole() !== 'writer') {
+      throw new Error('Rolul sau baza de date s-a schimbat în timpul salvării.');
+    }
+  };
   cloudRuntimeState.lastUploadAttempt = new Date().toISOString();
   if (getDeviceRole() !== 'writer') {
     return { success: false, error: recordUploadFailure('Calculatorul Viewer nu poate publica baza de date.') };
@@ -827,10 +837,14 @@ export async function saveToCloud(isAutomatic = false, snapshotPath?: string): P
     const localSize = fs.statSync(snapshotPath).size;
 
     const drive = google.drive({ version: 'v3', auth: oauth2Client });
-    const { dbFolderId } = await getDriveStructure(drive);
+    assertCurrent();
+    const { dbFolderId } = await getDriveStructure(drive, assertCurrent);
+    assertCurrent();
     const canonicalBackups = await listCloudDatabaseFiles(drive, dbFolderId);
-    const allBackups = await listCloudDatabaseFiles(drive);
-    const existingPrimary = canonicalBackups.find((file: any) => file.name === PRIMARY_CLOUD_DATABASE_NAME)
+    const primary = canonicalBackups.find((file: any) => file.name === PRIMARY_CLOUD_DATABASE_NAME);
+    // Only search outside the canonical folder when recovering a moved backup.
+    const allBackups = primary ? canonicalBackups : await listCloudDatabaseFiles(drive);
+    const existingPrimary = primary
       || allBackups.find((file: any) => file.name === PRIMARY_CLOUD_DATABASE_NAME)
       || null;
 
@@ -840,6 +854,25 @@ export async function saveToCloud(isAutomatic = false, snapshotPath?: string): P
       return { success: false, skipped: true, error };
     }
 
+    if (isAutomatic && primary?.id && primary.md5Checksum === localMd5) {
+      const expected = { name: PRIMARY_CLOUD_DATABASE_NAME, parentId: dbFolderId, md5Checksum: localMd5, size: localSize };
+      // A recent manual/automatic backup may already cover this snapshot.
+      if (reusableAutomaticBackup(primary, expected)) {
+        const metadata = await fetchUploadedMetadata(drive, primary.id).catch(() => null);
+        assertCurrent();
+        if (metadata?.trashed) throw new Error('Copia Google Drive a fost mutată în coș.');
+        const verified = metadata && metadata.id === primary.id && reusableAutomaticBackup(metadata, expected);
+        if (verified) {
+          if (profiling) console.info('[perf:drive-reuse]', {savedBytes:localSize});
+          recordUploadSuccess(verified.modifiedTime);
+          return { success: true, skipped: true, uploaded: false, fileId: verified.fileId,
+            fileName: PRIMARY_CLOUD_DATABASE_NAME, modifiedTime: verified.modifiedTime };
+        }
+      }
+    }
+
+    assertCurrent();
+    if (profiling) console.info('[perf:drive-upload]', {snapshotBytes:localSize});
     let fileId: string;
     if (existingPrimary?.id) {
       const updateParams: any = {
@@ -863,7 +896,10 @@ export async function saveToCloud(isAutomatic = false, snapshotPath?: string): P
       fileId = created.data.id;
     }
 
-    const verified = assertUploadedFileMatches(await fetchUploadedMetadata(drive, fileId), {
+    const uploaded = await fetchUploadedMetadata(drive, fileId);
+    assertCurrent();
+    if (uploaded.trashed !== false || uploaded.id !== fileId) throw new Error('Copia Drive nu este disponibilă.');
+    const verified = assertUploadedFileMatches(uploaded, {
       name: PRIMARY_CLOUD_DATABASE_NAME,
       parentId: dbFolderId,
       md5Checksum: localMd5,

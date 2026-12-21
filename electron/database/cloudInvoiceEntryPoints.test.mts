@@ -66,7 +66,7 @@ function fixture() {
     '../../src/utils/pdfGenerator': {},
     '../security/fileValidation': { resolvePdfPath: (...parts: string[]) => parts.join('/') },
     '../reports/clientDocumentStorage': { localClientDocumentDirectory: () => '/test/company' },
-    './cloudBackupSelection': {}, './cloudSyncPolicy': {},
+    '../performance': {profiling:false}, './cloudBackupSelection': {}, './cloudSyncPolicy': {},
   };
   const exports: Record<string, (...args: any[]) => Promise<any>> = {};
   runInNewContext(compiled, { exports, Buffer, console, process: { cwd: () => '/test' },

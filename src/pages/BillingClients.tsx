@@ -33,7 +33,9 @@ interface Company {
 
 export function BillingClients() {
   const [companies, setCompanies] = useState<Company[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [listVersion, setListVersion] = useState(0);
+  const [loadedVersion, setLoadedVersion] = useState(-1);
+  const loading = loadedVersion !== listVersion;
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState('');
   const [syncError, setSyncError] = useState(false);
@@ -42,8 +44,11 @@ export function BillingClients() {
   // Profil companie selectat
   const [selectedCompanyId, setSelectedCompanyId] = useNavigationState<number | null>('company', null);
   const [profileData, setProfileData] = useState<any | null>(null);
-  const profileRequest = useRef(0);
-  const [, setLoadingProfile] = useState(false);
+  const profileRequest = useRef<symbol | null>(null);
+  const openCompany = useRef(selectedCompanyId);
+  const paymentPending = useRef(false);
+  const updatePending = useRef(false);
+  const applyingCredit = useRef(false);
   const [activeTab, setActiveTab] = useNavigationState<'unpaid' | 'all' | 'payments' | 'credits' | 'stores'>(`company-${selectedCompanyId}/tab`, 'unpaid');
   const [profileIssuerFilter, setProfileIssuerFilter] = useNavigationState(`company-${selectedCompanyId}/issuer`, 'all');
   const [profileStoreFilter, setProfileStoreFilter] = useNavigationState(`company-${selectedCompanyId}/store`, 'all');
@@ -85,41 +90,42 @@ export function BillingClients() {
   const [pendingPaymentDeletion, setPendingPaymentDeletion] = useState<any | null>(null);
 
   useEffect(() => {
-    void fetchCompanies();
     api.system.getDeviceRole().then((device) => setIsWriter(device.role === 'writer')).catch(console.error);
   }, []);
 
-  const fetchCompanies = async () => {
-    try {
-      setLoading(true);
-      const data = await api.billing.getAllCompaniesAndStores();
-      setCompanies(data || []);
-    } catch (e) {
+  // The global balance list is expensive. Coalesce profile edits until it is visible.
+  useEffect(() => {
+    if (selectedCompanyId || !loading) return;
+    let current = true;
+    api.billing.getAllCompaniesAndStores().then(data => {
+      if (current) setCompanies(data || []);
+    }).catch(error => {
+      if (!current) return;
       setCompanies([]);
       setSyncError(true);
-      setSyncNotice(e instanceof Error ? e.message : 'Companiile nu pot fi încărcate.');
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  };
+      setSyncNotice(error instanceof Error ? error.message : 'Companiile nu pot fi încărcate.');
+    }).finally(() => {
+      if (current) setLoadedVersion(listVersion);
+    });
+    return () => { current = false; };
+  }, [selectedCompanyId, loading, listVersion]);
 
   const loadCompanyProfile = useCallback(async (companyId: number) => {
-    const request = ++profileRequest.current;
+    const request = Symbol();
+    profileRequest.current = request;
     try {
-      setLoadingProfile(true);
       const data = await api.billing.getCompanyProfile(companyId);
-      if (request === profileRequest.current) setProfileData(data);
+      if (request !== profileRequest.current) return;
+      if (!data) throw new Error('Profilul nu mai este disponibil.');
+      setProfileData(data);
     } catch (e) {
       if (request === profileRequest.current) { setProfileData(null); setSelectedCompanyId(null); notify(e instanceof Error ? e.message : 'Profilul nu poate fi încărcat.'); }
       console.error('Eroare încărcare profil companie:', e);
-    } finally {
-      setLoadingProfile(false);
     }
   }, [setSelectedCompanyId]);
 
   useEffect(() => {
-    profileRequest.current++;
+    openCompany.current = selectedCompanyId;
     if (selectedCompanyId) {
       setIssuerAssignmentNotice('');
       setInvoiceNotice('');
@@ -127,7 +133,16 @@ export function BillingClients() {
     } else {
       setProfileData(null);
     }
+    return () => {
+      openCompany.current = null;
+      profileRequest.current = null;
+    };
   }, [selectedCompanyId, loadCompanyProfile]);
+
+  const refreshAfterWrite = async (companyId: number) => {
+    setListVersion(value => value + 1);
+    if (openCompany.current === companyId) await loadCompanyProfile(companyId);
+  };
 
   const handleSyncWithServer = async () => {
     if (syncing) return;
@@ -138,10 +153,8 @@ export function BillingClients() {
       const result = await api.billing.syncEntities();
       if (!result.success) throw new Error(result.message || 'Sincronizarea a eșuat. Datele locale au fost păstrate.');
       setSyncNotice(`Sincronizare finalizată: ${result.companies} companii, ${result.stores} magazine. ${result.inactiveStores || 0} magazine inactive în platformă, cu asocierile păstrate. ${result.missingCompanies || 0} companii și ${result.missingStores || 0} magazine nu mai apar în platformă; istoricul este păstrat. ${result.possibleDuplicates || 0} înregistrări cu nume repetat necesită verificare, fără unire automată.`);
-      await fetchCompanies();
-      if (selectedCompanyId) {
-        await loadCompanyProfile(selectedCompanyId);
-      }
+      setListVersion(value => value + 1);
+      if (openCompany.current) await loadCompanyProfile(openCompany.current);
     } catch (e) {
       setSyncError(true);
       setSyncNotice(e instanceof Error ? e.message : 'Sincronizarea a eșuat. Datele locale au fost păstrate.');
@@ -158,7 +171,7 @@ export function BillingClients() {
     setIssuerAssignmentNotice('');
     try {
       await api.billing.assignCompanyIssuer(profileData.company.id, issuerId);
-      await Promise.all([loadCompanyProfile(profileData.company.id), fetchCompanies()]);
+      await refreshAfterWrite(profileData.company.id);
       setIssuerAssignmentNotice('Societatea emitentă a fost salvată. Alegerea se aplică numai facturilor viitoare.');
     } catch (error: any) {
       setIssuerAssignmentNotice(`Setarea nu a putut fi salvată: ${error.message || error}`);
@@ -182,11 +195,13 @@ export function BillingClients() {
   };
 
   const applyCredit = async () => {
-    if (!creditInvoice || !profileData?.company) return;
+    if (!creditInvoice || !profileData?.company || applyingCredit.current) return;
+    applyingCredit.current = true;
     try {
       await api.billing.applyCompanyCredit({ companyId: profileData.company.id, issuerId: creditInvoice.issuer_id, invoiceId: creditInvoice.id, amount: Number(creditAmount), reason: creditReason });
-      setCreditInvoice(null); setCreditAmount(''); setCreditReason(''); await loadCompanyProfile(profileData.company.id); await fetchCompanies();
+      setCreditInvoice(null); setCreditAmount(''); setCreditReason(''); await refreshAfterWrite(profileData.company.id);
     } catch (error: any) { notify(error.message || 'Creditul nu a putut fi aplicat.'); }
+    finally { applyingCredit.current = false; }
   };
 
   const reverseCredit = async (application: any) => {
@@ -198,7 +213,7 @@ export function BillingClients() {
     try {
       await api.billing.reverseCreditApplication(pendingCreditReversal.id, reason);
       setPendingCreditReversal(null);
-      await Promise.all([loadCompanyProfile(profileData.company.id), fetchCompanies()]);
+      await refreshAfterWrite(profileData.company.id);
     } catch (error: any) {
       throw new Error(error.message || 'Aplicarea creditului nu a putut fi reversată.');
     }
@@ -217,12 +232,13 @@ export function BillingClients() {
 
   const submitPaymentEdit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!editingPayment || !profileData?.company?.id || isUpdatingPayment) return;
+    if (!editingPayment || !profileData?.company?.id || updatePending.current) return;
     const amount = Number(paymentEditForm.amount);
     if (!Number.isFinite(amount) || amount <= 0 || !paymentEditForm.reason.trim()) {
       notify('Introdu o sumă validă și motivul modificării.');
       return;
     }
+    updatePending.current = true;
     setIsUpdatingPayment(true);
     try {
       const result = await api.billing.updatePayment({
@@ -236,11 +252,12 @@ export function BillingClients() {
         paymentDate: paymentEditForm.paymentDate,
       });
       setEditingPayment(null);
-      await Promise.all([loadCompanyProfile(profileData.company.id), fetchCompanies()]);
+      await refreshAfterWrite(profileData.company.id);
       if (result.allocations?.length > 1) notify(`Încasarea a fost corectată la £${amount.toFixed(2)}. Distribuirea pe facturi și eventualul avans apar separat în istoricul încasărilor.`);
     } catch (error: any) {
       notify('Încasarea nu a putut fi modificată: ' + (error.message || error));
     } finally {
+      updatePending.current = false;
       setIsUpdatingPayment(false);
     }
   };
@@ -256,12 +273,12 @@ export function BillingClients() {
     });
     setPendingPaymentDeletion(null);
     notify('Încasarea a fost ștearsă. Soldurile au fost recalculate.');
-    await Promise.allSettled([loadCompanyProfile(profileData.company.id), fetchCompanies()]);
+    await refreshAfterWrite(profileData.company.id);
   };
 
   const handleSubmitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!profileData?.company?.id) return;
+    if (!profileData?.company?.id || paymentPending.current) return;
 
     const numericAmount = parseFloat(paymentForm.amount);
     if (isNaN(numericAmount) || numericAmount <= 0) {
@@ -278,6 +295,7 @@ export function BillingClients() {
       return;
     }
 
+    paymentPending.current = true;
     setIsSubmittingPayment(true);
     try {
       await api.billing.recordCompanyPayment({
@@ -293,11 +311,11 @@ export function BillingClients() {
 
       notify('Plata a fost înregistrată cu succes!');
       setShowPaymentModal(false);
-      await loadCompanyProfile(profileData.company.id);
-      await fetchCompanies();
+      await refreshAfterWrite(profileData.company.id);
     } catch (err: any) {
       notify('Eroare la procesarea plății: ' + err.message);
     } finally {
+      paymentPending.current = false;
       setIsSubmittingPayment(false);
     }
   };
@@ -313,7 +331,11 @@ export function BillingClients() {
     </button>
   );
 
-  const filteredCompanies = companies.filter(c => 
+  if (selectedCompanyId && !profileReady) {
+    return <div className="p-10 text-center" role="status">Se încarcă profilul clientului...</div>;
+  }
+
+  const filteredCompanies = selectedCompanyId ? [] : companies.filter(c =>
     c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
     (c.cui && c.cui.toLowerCase().includes(searchQuery.toLowerCase())) ||
     (c.reg_com && c.reg_com.toLowerCase().includes(searchQuery.toLowerCase())) ||
@@ -354,8 +376,7 @@ export function BillingClients() {
             setProfileData((previous: any) => ({ ...previous, invoices: previous.invoices.map((inv: any) => inv.id === saved.id ? saved : inv) }));
             setEditingInvoiceId(null);
             setInvoiceNotice(message);
-            void loadCompanyProfile(selectedCompanyId);
-            void fetchCompanies();
+            void refreshAfterWrite(selectedCompanyId);
           }}
         />}
         {isWriter && <StatementActions companyId={company.id} issuers={profileData.issuers || []} />}
@@ -387,6 +408,7 @@ export function BillingClients() {
           <div className="flex items-center gap-3">
             <select value={profileIssuerFilter} onChange={(e) => setProfileIssuerFilter(e.target.value)} className="border border-slate-200 bg-white rounded-xl px-3 py-3 text-sm font-semibold"><option value="all">Toate societățile</option>{(profileData.issuers || []).map((issuer: any) => <option key={issuer.id} value={issuer.id}>{issuer.legal_name}</option>)}</select>
             <button
+              disabled={isSubmittingPayment}
               onClick={() => handleOpenPaymentModal(null)}
               className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-3 rounded-xl font-bold transition-colors shadow-md shadow-emerald-600/20"
             >
@@ -570,6 +592,7 @@ export function BillingClients() {
                                 <InvoiceDocumentActions invoiceId={inv.id} status={inv.status} size="compact" preparePdf={() => prepareInvoicePdf(inv)} />
                             {invoiceEditAction(inv)}
                                 <button
+                                  disabled={isSubmittingPayment}
                                   onClick={() => handleOpenPaymentModal(inv)}
                                   className="ml-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 px-3.5 py-1.5 rounded-lg font-semibold text-xs transition-colors"
                                 >
@@ -719,7 +742,7 @@ export function BillingClients() {
                   </div>
                   <h3 className="font-bold text-slate-900 text-lg">Înregistrează Plată / Încasare</h3>
                 </div>
-                <button onClick={() => setShowPaymentModal(false)} className="text-slate-400 hover:text-slate-600 p-1">
+                <button disabled={isSubmittingPayment} onClick={() => setShowPaymentModal(false)} className="text-slate-400 hover:text-slate-600 p-1">
                   <X size={20} />
                 </button>
               </div>
@@ -863,7 +886,7 @@ export function BillingClients() {
                 <div className="pt-2 flex items-center justify-end gap-3 border-t border-slate-100">
                   <button
                     type="button"
-                    onClick={() => setShowPaymentModal(false)}
+                    disabled={isSubmittingPayment} onClick={() => setShowPaymentModal(false)}
                     className="px-4 py-2.5 text-sm font-medium border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-100 transition-colors"
                   >
                     Anulează
@@ -968,7 +991,7 @@ export function BillingClients() {
         </div>
       </div>
 
-      {loading && !companies.length ? (
+      {loading ? (
         <div className="flex justify-center items-center h-64 text-indigo-600 gap-3">
           <Loader2 className="animate-spin" size={32} />
           <span className="font-semibold text-slate-600">Se încarcă companiile...</span>

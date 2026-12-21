@@ -1,10 +1,13 @@
+import { useLocalList } from '../hooks/useLocalList';
 import { notify } from '../utils/feedback';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { api } from '../shared/api';
 import { NumericInput } from '../components/NumericInput';
 
+const readRows = () => api.stockMovements.getAll(100);
+
 export default function StockMovements() {
-  const [movements, setMovements] = useState<any[]>([]);
+  const { rows: movements, state, reload: loadData } = useLocalList<any>(readRows);
   const [rawMaterials, setRawMaterials] = useState<any[]>([]);
   const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
   const [formData, setFormData] = useState({
@@ -13,31 +16,30 @@ export default function StockMovements() {
     reason: ''
   });
 
-  const loadData = async () => {
-    try {
-      const [movs, mats] = await Promise.all([
-        api.stockMovements.getAll(100),
-        api.rawMaterials.getAll()
-      ]);
-      setMovements(movs);
-      setRawMaterials(mats);
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
+  const saving = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [saved, setSaved] = useState(false);
   useEffect(() => {
-    loadData();
-  }, []);
+    if (!isAdjustModalOpen) return;
+    let current = true;
+    setRawMaterials([]);
+    api.rawMaterials.getAll().then(rows => {
+      if (current) setRawMaterials(rows);
+    }).catch(() => { if (current) notify('Materiile prime nu au putut fi încărcate.'); });
+    return () => { current = false; };
+  }, [isAdjustModalOpen]);
 
   const handleAdjustSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.raw_material_id || !formData.new_stock || !formData.reason) {
+    if (saving.current) return;
+    if (!rawMaterials.some(row => String(row.id) === formData.raw_material_id) || !formData.raw_material_id || !formData.new_stock || !formData.reason) {
       notify("Completati toate campurile");
       return;
     }
 
     try {
+      saving.current = true;
+      setSubmitting(true);
       await api.stockMovements.adjustStock(
         Number(formData.raw_material_id),
         Number(formData.new_stock),
@@ -45,10 +47,14 @@ export default function StockMovements() {
       );
       setIsAdjustModalOpen(false);
       setFormData({ raw_material_id: '', new_stock: '', reason: '' });
-      loadData();
+      setSaved(true);
+      void loadData();
     } catch (err) {
       notify("Eroare la ajustare!");
       console.error(err);
+    } finally {
+      saving.current = false;
+      setSubmitting(false);
     }
   };
 
@@ -82,7 +88,15 @@ export default function StockMovements() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {movements.length === 0 ? (
+              {state === 'loading' ? (
+                <tr><td colSpan={7} className="p-8 text-center">Se încarcă mișcările...</td></tr>
+              ) : state === 'failed' ? (
+                <tr><td colSpan={7} role="alert" className="p-8 text-center text-red-700">
+                  {saved && <p>Ajustarea a fost salvată.</p>}
+                  <p>Mișcările de stoc nu au putut fi încărcate.</p>
+                  <button onClick={() => void loadData()} className="mt-2 underline">Reîncearcă</button>
+                </td></tr>
+              ) : movements.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="p-8 text-center text-slate-500">
                     Nu există înregistrări.
@@ -127,69 +141,71 @@ export default function StockMovements() {
             <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center">
               <h2 className="text-xl font-semibold text-slate-800">Ajustare Manuală Stoc</h2>
               <button
-                onClick={() => setIsAdjustModalOpen(false)}
+                disabled={submitting} onClick={() => setIsAdjustModalOpen(false)}
                 className="text-slate-400 hover:text-slate-600"
               >
                 ✕
               </button>
             </div>
 
-            <form onSubmit={handleAdjustSubmit} className="p-6 space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Materia Primă</label>
-                <select
-                  className="w-full border border-slate-300 rounded-lg p-2.5 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                  value={formData.raw_material_id}
-                  onChange={(e) => setFormData({...formData, raw_material_id: e.target.value})}
-                  required
-                >
-                  <option value="">-- Selectează --</option>
-                  {rawMaterials.map(rm => (
-                    <option key={rm.id} value={rm.id}>
-                      {rm.name} (Stoc curent: {rm.current_stock} {rm.unit})
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <form onSubmit={handleAdjustSubmit} className="p-6">
+              <fieldset disabled={submitting} className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Materia Primă</label>
+                  <select
+                    className="w-full border border-slate-300 rounded-lg p-2.5 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    value={formData.raw_material_id}
+                    onChange={(e) => setFormData({...formData, raw_material_id: e.target.value})}
+                    required
+                  >
+                    <option value="">-- Selectează --</option>
+                    {rawMaterials.map(rm => (
+                      <option key={rm.id} value={rm.id}>
+                        {rm.name} (Stoc curent: {rm.current_stock} {rm.unit})
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Noul Stoc (Realitate)</label>
-                <NumericInput
-                  decimalScale={2}
-                  className="w-full border border-slate-300 rounded-lg p-2.5 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                  value={formData.new_stock}
-                  onValueChange={(new_stock) => setFormData(current => ({...current, new_stock}))}
-                  required
-                />
-              </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Noul Stoc (Realitate)</label>
+                  <NumericInput
+                    decimalScale={2}
+                    className="w-full border border-slate-300 rounded-lg p-2.5 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    value={formData.new_stock}
+                    onValueChange={(new_stock) => setFormData(current => ({...current, new_stock}))}
+                    required
+                  />
+                </div>
 
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Motiv / Notă</label>
-                <textarea
-                  className="w-full border border-slate-300 rounded-lg p-2.5 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                  value={formData.reason}
-                  onChange={(e) => setFormData({...formData, reason: e.target.value})}
-                  placeholder="Ex: Inventar, pierderi, expirare..."
-                  required
-                  rows={2}
-                ></textarea>
-              </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Motiv / Notă</label>
+                  <textarea
+                    className="w-full border border-slate-300 rounded-lg p-2.5 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    value={formData.reason}
+                    onChange={(e) => setFormData({...formData, reason: e.target.value})}
+                    placeholder="Ex: Inventar, pierderi, expirare..."
+                    required
+                    rows={2}
+                  ></textarea>
+                </div>
 
-              <div className="pt-4 flex justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsAdjustModalOpen(false)}
-                  className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg font-medium transition-colors"
-                >
-                  Anulează
-                </button>
-                <button
-                  type="submit"
-                  className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg shadow-sm transition-colors font-medium"
-                >
-                  Salvează Ajustarea
-                </button>
-              </div>
+                <div className="pt-4 flex justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setIsAdjustModalOpen(false)}
+                    className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg font-medium transition-colors"
+                  >
+                    Anulează
+                  </button>
+                  <button
+                    type="submit"
+                    className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg shadow-sm transition-colors font-medium"
+                  >
+                    Salvează Ajustarea
+                  </button>
+                </div>
+              </fieldset>
             </form>
           </div>
         </div>

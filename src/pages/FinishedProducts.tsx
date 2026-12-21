@@ -1,12 +1,15 @@
+import { useLocalList } from '../hooks/useLocalList';
 import { notify } from '../utils/feedback';
-import React, { useCallback, useState, useEffect } from 'react';
+import React, { useCallback, useRef, useState, useEffect } from 'react';
 import { api } from '../shared/api';
 import { Plus, BookOpen, X, Trash2, RefreshCw, CloudDownload } from 'lucide-react';
 import { NumericInput } from '../components/NumericInput';
 import { BilingualProductName } from '../components/BilingualProductName';
 
+const readRows = () => api.finishedProducts.getAll();
+
 export default function FinishedProducts() {
-  const [items, setItems] = useState<any[]>([]);
+  const { rows: items, state, reload: loadData } = useLocalList<any>(readRows);
   const [deviceRole, setDeviceRole] = useState<'writer' | 'viewer'>('viewer');
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState('');
@@ -18,19 +21,14 @@ export default function FinishedProducts() {
   const [recipeData, setRecipeData] = useState<any>({ batch_size: 1, notes: '', items: [] });
   const [rawMaterials, setRawMaterials] = useState<any[]>([]);
 
-  const loadData = useCallback(async () => {
-    const data = await api.finishedProducts.getAll();
-    setItems(data);
-  }, []);
-
-  const loadRawMaterials = useCallback(async () => {
-    const data = await api.rawMaterials.getAll();
-    setRawMaterials(data);
-  }, []);
+  const recipeRequest = useRef(0);
+  const savingRecipe = useRef(false);
+  const [submittingRecipe, setSubmittingRecipe] = useState(false);
 
   const synchronizeProducts = useCallback(async (showSuccess = true) => {
     setSyncing(true);
     setSyncError('');
+    setSyncMessage('');
     try {
       const response = await api.finishedProducts.syncFromVrBaker();
       if (!response.success) throw new Error(response.message);
@@ -46,22 +44,16 @@ export default function FinishedProducts() {
   }, [loadData]);
 
   useEffect(() => {
-    const initialize = async () => {
-      await Promise.all([loadData(), loadRawMaterials()]);
-      try {
-        const role = await api.system.getDeviceRole();
-        setDeviceRole(role.role);
-      } catch (error) {
-        console.error(error);
-      }
-    };
-    void initialize();
-  }, [loadData, loadRawMaterials, synchronizeProducts]);
+    api.system.getDeviceRole().then(device => setDeviceRole(device.role)).catch(console.error);
+  }, []);
 
   const handleOpenRecipe = async (product: any) => {
-    setCurrentProduct(product);
+    const request = ++recipeRequest.current;
     try {
-      const recipe = await api.recipes.getByProductId(product.id);
+      const [recipe, materials] = await Promise.all([api.recipes.getByProductId(product.id), api.rawMaterials.getAll()]);
+      if (request !== recipeRequest.current) return;
+      setCurrentProduct(product);
+      setRawMaterials(materials);
       if (recipe) {
         setRecipeData({
           batch_size: recipe.batch_size,
@@ -73,12 +65,17 @@ export default function FinishedProducts() {
       }
       setIsRecipeModalOpen(true);
     } catch (err) {
+      if (request !== recipeRequest.current) return;
+      notify('Rețeta sau materiile prime nu au putut fi încărcate.');
       console.error("Failed to load recipe:", err);
     }
   };
 
   const handleSaveRecipe = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRecipe.current) return;
+    savingRecipe.current = true;
+    setSubmittingRecipe(true);
     try {
       await api.recipes.save(
         currentProduct.id,
@@ -93,6 +90,9 @@ export default function FinishedProducts() {
     } catch (err) {
       notify("Eroare la salvarea rețetei.");
       console.error(err);
+    } finally {
+      savingRecipe.current = false;
+      setSubmittingRecipe(false);
     }
   };
 
@@ -140,7 +140,7 @@ export default function FinishedProducts() {
       )}
       {syncError && (
         <div role="alert" className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
-          Catalogul local este disponibil, dar actualizarea automată a eșuat: {syncError}
+          Sincronizarea produselor a eșuat. {syncError}
         </div>
       )}
 
@@ -185,7 +185,14 @@ export default function FinishedProducts() {
                 </td>
               </tr>
             ))}
-            {items.length === 0 && (
+            {state === 'loading' ? (
+              <tr><td colSpan={6} className="p-8 text-center">Se încarcă produsele...</td></tr>
+            ) : state === 'failed' ? (
+              <tr><td colSpan={6} role="alert" className="p-8 text-center text-red-700">
+                <p>Produsele finite nu au putut fi încărcate.</p>
+                <button onClick={() => void loadData()} className="mt-2 underline">Reîncearcă</button>
+              </td></tr>
+            ) : items.length === 0 && (
               <tr>
                 <td colSpan={6} className="p-10 text-center text-slate-500">
                   <CloudDownload size={36} className="mx-auto mb-3 text-slate-300" />
@@ -208,12 +215,12 @@ export default function FinishedProducts() {
                 </h2>
                 <p className="text-sm text-slate-500 mt-1">Configurează ingredientele necesare pentru a produce o șarjă.</p>
               </div>
-              <button onClick={() => setIsRecipeModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+              <button disabled={submittingRecipe} onClick={() => setIsRecipeModalOpen(false)} className="text-slate-400 hover:text-slate-600">
                 <X size={24} />
               </button>
             </div>
 
-            <form onSubmit={handleSaveRecipe} className="flex flex-col flex-1 overflow-hidden">
+            <form inert={submittingRecipe} onSubmit={handleSaveRecipe} className="flex flex-col flex-1 overflow-hidden">
               <div className="p-6 overflow-y-auto flex-1">
                 <div className="flex items-center gap-4 mb-6 p-4 bg-blue-50 rounded-lg border border-blue-100">
                   <div className="flex-1">
@@ -286,10 +293,10 @@ export default function FinishedProducts() {
               </div>
 
               <div className="p-6 border-t border-slate-100 bg-slate-50 flex justify-end gap-3 shrink-0">
-                <button type="button" onClick={() => setIsRecipeModalOpen(false)} className="px-4 py-2 text-slate-600 hover:bg-slate-200 rounded-lg font-medium transition-colors">
+                <button type="button" disabled={submittingRecipe} onClick={() => setIsRecipeModalOpen(false)} className="px-4 py-2 text-slate-600 hover:bg-slate-200 rounded-lg font-medium transition-colors">
                   Închide
                 </button>
-                <button type="submit" className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg font-medium transition-colors shadow-sm">
+                <button type="submit" disabled={submittingRecipe} className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg font-medium transition-colors shadow-sm">
                   Salvează Rețeta
                 </button>
               </div>

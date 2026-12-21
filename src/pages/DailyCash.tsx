@@ -1,7 +1,7 @@
 import { isStaleDriverReceipt, reviewDriverReceipt } from '../shared/driverCashRevision';
 import { DriverCollectionsReport } from '../components/DriverCollectionsReport';
 import { confirmAction, notify } from '../utils/feedback';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { 
   Wallet, 
   TrendingUp, 
@@ -18,9 +18,11 @@ import { DateRangePicker } from '../components/DateRangePicker';
 import { api } from '../shared/api';
 
 export function DailyCash() {
-  const { activeDay, dateFilter, setDateFilter, transactions: storeTransactions, loadData } = useCashStore();
+  const { activeDay, dateFilter, setDateFilter, revision, refreshDay } = useCashStore();
   const [data, setData] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [deviceRole, setDeviceRole] = useState<'writer' | 'viewer'>('viewer');
   const [initializingBalance, setInitializingBalance] = useState(false);
   const [selectedReport, setSelectedReport] = useState<any | null>(null);
@@ -30,25 +32,22 @@ export function DailyCash() {
     api.system.getDeviceRole().then((state) => setDeviceRole(state.role)).catch(() => {});
   }, []);
 
-  const reloadData = useCallback(async () => {
+  useEffect(() => {
+    let current = true;
+    const { startDate, endDate } = dateFilter;
     setLoading(true);
-    try {
-      const result = await api.dailyCash.getTransactionsByDateRange(
-        dateFilter.startDate, 
-        dateFilter.endDate
-      );
-      setData(result);
-      if (dateFilter.startDate === dateFilter.endDate) {
-        setSelectedReport(await api.dailyCash.getDailyReport(dateFilter.startDate));
-      } else {
-        setSelectedReport(null);
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  }, [dateFilter.endDate, dateFilter.startDate]);
+    setFailed(false);
+    setSelectedReport(null);
+    Promise.all([
+      api.dailyCash.getTransactionsByDateRange(startDate, endDate),
+      startDate === endDate ? api.dailyCash.getDailyReport(startDate) : null,
+    ]).then(([rows, report]) => {
+      if (current) { setData(rows); setSelectedReport(report); }
+    }).catch(() => {
+      if (current) { setData([]); setFailed(true); }
+    }).finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [dateFilter, revision, retry]);
 
   const handleInitializeBalance = async () => {
     if (!activeDay) return;
@@ -56,8 +55,7 @@ export function DailyCash() {
     setInitializingBalance(true);
     try {
       await api.dailyCash.initializeBalance(activeDay.id, 578.25);
-      await loadData();
-      await reloadData();
+      await refreshDay();
     } catch (error: any) {
       notify(error?.message || 'Soldul inițial nu a putut fi configurat.');
     } finally {
@@ -65,19 +63,14 @@ export function DailyCash() {
     }
   };
 
-  useEffect(() => {
-    void reloadData();
-  }, [reloadData, storeTransactions]);
-
   const handleDeleteTransaction = async (id: number, expectedRevision: number | undefined) => {
     if ((await confirmAction('Ești sigur că vrei să ștergi această tranzacție din registru?'))) {
       try {
         await api.dailyCash.deleteTransaction(id, expectedRevision);
-        await loadData();
-        await reloadData();
+        await refreshDay(true);
       } catch (error: any) {
         if (isStaleDriverReceipt(error)) {
-          await reloadData();
+          await refreshDay();
           notify(reviewDriverReceipt);
           return;
         }
@@ -86,18 +79,13 @@ export function DailyCash() {
     }
   };
 
-  const refreshCashState = async () => {
-    await loadData();
-    await reloadData();
-  };
-
   const handleCloseDay = async () => {
     if (!selectedReport || selectedReport.isClosed) return;
     if (!(await confirmAction(`Închizi ziua ${selectedReport.date} cu soldul calculat de £${Number(selectedReport.balance).toFixed(2)}? Tranzacțiile vor fi blocate.`))) return;
     setReportAction('close');
     try {
       await api.dailyCash.closeDay(selectedReport.dayId);
-      await refreshCashState();
+      await refreshDay();
     } catch (error: any) {
       notify(error?.message || 'Ziua de casă nu a putut fi închisă.');
     } finally {
@@ -111,7 +99,7 @@ export function DailyCash() {
     setReportAction('reopen');
     try {
       await api.dailyCash.reopenDay(selectedReport.dayId);
-      await refreshCashState();
+      await refreshDay();
     } catch (error: any) {
       notify(error?.message || 'Ziua de casă nu a putut fi redeschisă.');
     } finally {
@@ -202,10 +190,10 @@ export function DailyCash() {
           </div>
         </div>
 
-        <DriverCollectionsReport startDate={dateFilter.startDate} endDate={dateFilter.endDate} refreshKey={storeTransactions} />
+        <DriverCollectionsReport startDate={dateFilter.startDate} endDate={dateFilter.endDate} refreshKey={revision} />
 
         {/* Dashboard Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        {!failed && !loading && <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
             <div className="text-slate-500 text-sm font-medium mb-2">Tranzacții (Perioadă)</div>
             <div className="text-2xl font-bold text-slate-800">{data.length}</div>
@@ -232,7 +220,7 @@ export function DailyCash() {
             </div>
             <Wallet className="absolute -right-4 -bottom-4 w-24 h-24 text-slate-700 opacity-50" />
           </div>
-        </div>
+        </div>}
         
         {/* Current Active Day Status (Always visible regardless of filter, just as an indicator) */}
         {activeDay && (
@@ -274,7 +262,11 @@ export function DailyCash() {
           <div className="p-5 border-b border-slate-100 bg-slate-50 flex justify-between items-center">
             <h2 className="font-bold text-slate-800">Istoric Tranzacții (Perioada Selectată)</h2>
           </div>
-          {loading ? (
+          {failed ? (
+             <div role="alert" className="p-8 text-center text-red-700">
+               Istoricul casei nu a putut fi actualizat. <button className="underline" onClick={() => setRetry(value => value + 1)}>Reîncearcă</button>
+             </div>
+          ) : loading ? (
              <div className="p-8 text-center text-slate-500">Se încarcă...</div>
           ) : (
             <div className="overflow-x-auto">

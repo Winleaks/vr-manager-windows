@@ -10,15 +10,25 @@ import { getVrBakerApiToken } from './vrBakerCredentials';
 import { VrBakerApiClient } from './vrBakerApiClient';
 import { getDeviceRole } from '../device/deviceRole';
 
+function assertWriter(connection: typeof db) {
+  if (connection !== db || getDeviceRole() !== 'writer' || !connection?.open) {
+    throw new Error('Baza de date sau rolul s-a schimbat. Reia sincronizarea.');
+  }
+}
+
 export function createVrBakerClient(tokenOverride?: string) {
+  const connection = db;
+  assertWriter(connection);
   const token = tokenOverride || getVrBakerApiToken();
   if (!token) throw new Error('Tokenul VR Baker Platform nu este configurat pe calculatorul Writer.');
-  return new VrBakerApiClient(token);
+  return new VrBakerApiClient(token, { assertCurrent: () => assertWriter(connection) });
 }
 
 export async function syncVrBakerCatalog() {
+  const connection = db;
   const products = await createVrBakerClient().fetchProducts();
-  return db.transaction(() => ({
+  assertWriter(connection);
+  return connection.transaction(() => ({
     received: products.length,
     finishedProducts: finishedProductRepo.syncFromVrBaker(products),
     billingProducts: billingRepo.syncProductsFromVrBaker(products),
@@ -32,7 +42,7 @@ export async function syncVrBakerEntities() {
   return synchronizeEntitiesWithRepair({
     connection,
     assertCurrent: () => {
-      if (connection !== db || getDeviceRole() !== 'writer') throw new Error('Baza de date sau rolul s-a schimbat. Reia sincronizarea.');
+      assertWriter(connection);
       if (isBillingPublishing()) throw new Error('Publicarea facturilor este în curs. Reia sincronizarea după finalizarea ei.');
     },
     fetchSnapshot: () => client.fetchEntitySnapshot(),

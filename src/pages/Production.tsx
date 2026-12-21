@@ -49,7 +49,8 @@ export default function Production() {
       if (!stopped) timer = setTimeout(poll, 10000);
     }
     void poll();
-    return () => { stopped = true; request.current++; clearTimeout(timer); };
+    const invalidate = () => { request.current++; };
+    return () => { stopped = true; invalidate(); clearTimeout(timer); };
   }, [read]);
 
   function selectDay(value: string) {
@@ -75,21 +76,31 @@ export default function Production() {
   const [saveError,setSaveError]=useState('');
 
   useEffect(() => {
-    void loadData();
     void api.system.getDeviceRole().then(device => setIsWriter(device.role === 'writer')).catch(() => setIsWriter(false));
   }, []);
 
-  const loadData = async () => {
+  const manualRequest = useRef(0);
+  const loadData = useCallback(async () => {
+    const id = ++manualRequest.current;
     try {
-      const [entries, products] = await Promise.all([api.productions.getAll(), api.finishedProducts.getAll()]);
+      const [entries, products] = await Promise.all([api.productions.getAll(day), api.finishedProducts.getAll()]);
+      if (id !== manualRequest.current) return;
       setProductions(entries);
       setFinishedProducts(products);
       setManualLoaded(true);
       setManualError('');
     } catch {
+      if (id !== manualRequest.current) return;
       setManualError('Producția manuală nu a putut fi încărcată.');
     }
-  };
+  }, [day]);
+
+  useEffect(() => {
+    setManualLoaded(false);
+    setProductions([]);
+    void loadData();
+    return () => { manualRequest.current += 1; };
+  }, [loadData]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -126,7 +137,7 @@ export default function Production() {
       setSaveError((saved ? 'Produsele deja salvate au fost scoase din formular. ' : '')+message);
       if (saved) setItems(validItems.slice(saved));
     } finally {
-      await Promise.all([loadData(),read()]);
+      if (saved !== validItems.length || day === productionDate) await Promise.all([loadData(),read()]);
       setSaving(false);
     }
   };

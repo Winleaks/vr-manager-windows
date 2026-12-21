@@ -173,3 +173,18 @@ test('role or database invalidation during folder lookup prevents folder creatio
   await assert.rejects(resolveCompanyInvoiceFolder(drive,'invoice_root_123','Fixture',()=>{throw new Error('Writer changed')}),/Writer changed/);
   assert.equal(writes,0);
 });
+
+test('manual document retries during a batch coalesce and do not wait for the next timer', async () => {
+  const f = fixture();
+  try {
+    f.before(async () => {
+      if (f.calls.length === 1) {
+        f.api.retryPendingDocuments();
+        f.api.retryPendingDocuments();
+      }
+    });
+    await f.api.syncPendingDocuments();
+    assert.deepEqual(f.calls, ['credit_note', 'credit_note', 'invoice']);
+    assert.equal(queue.documentSyncStatus(f.db).pending, 0);
+  } finally { f.close(); }
+});

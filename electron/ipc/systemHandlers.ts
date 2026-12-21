@@ -1,3 +1,4 @@
+import { arialNormalBase64, arialBoldBase64 } from '../../src/utils/fonts/fontData.mts';
 import { componentRuntime } from '../updater/componentRuntime';
 import {invalidateProtectedPublicationReceipts} from '../protectedRegistry/service';
 import {startDriverCashSync} from '../integrations/driverCashNotifications';
@@ -37,6 +38,7 @@ async function createAndSaveCloudSnapshot(isAutomatic = false) {
 }
 
 export function registerSystemHandlers() {
+  handleTrustedIpc('system:getPdfFonts', () => ({ arialNormalBase64, arialBoldBase64 }));
   handleTrustedIpc('system:documentSyncStatus', () => getDocumentSyncStatus());
   handleTrustedIpc('system:retryDocumentSync', () => retryPendingDocuments());
   handleTrustedIpc('system:rendererReady', () => componentRuntime?.healthy());
@@ -250,8 +252,7 @@ export function registerSystemHandlers() {
   });
 
   handleTrustedIpc('install-update', () => {
-    installUpdate();
-    return { success: true };
+    return { success: installUpdate() };
   });
 
   handleTrustedIpc('get-cloud-status', async () => {

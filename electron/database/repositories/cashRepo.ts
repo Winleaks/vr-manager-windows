@@ -23,7 +23,9 @@ export const cashRepo = {
     if (!activeDay) return null;
 
     // Calculăm soldul live din tranzacțiile zilei
-    const transactions = cashRepo.getTransactions(activeDay.id);
+    const transactions = db.prepare(
+      'SELECT type, amount FROM cash_transactions WHERE cash_day_id = ? ORDER BY created_at DESC',
+    ).iterate(activeDay.id) as Iterable<{ type: string; amount: number }>;
     let currentBalance = Number(activeDay.opening_balance);
     for (const t of transactions) {
       if (t.type === 'IN') currentBalance += Number(t.amount);

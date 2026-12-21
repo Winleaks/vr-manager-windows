@@ -3,14 +3,18 @@ import { createProductionTransaction } from './inventoryTransactions';
 import { productDisplayName } from '../productDisplayName';
 
 export const productionRepo = {
-  getAll: () => {
+  getAll: (day?: string) => {
+    if (day !== undefined && (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day))) {
+      throw Error('Data producției este invalidă.');
+    }
     const rows = db.prepare(`
       SELECT p.*, COALESCE(cp.available,fp.is_active) AS active,COALESCE(cp.display_order,fp.display_order) AS display_order, COALESCE(NULLIF(cp.name, ''), fp.name) as product_name, cp.variant_label, fp.production_unit, fp.external_product_id
       FROM productions p
       JOIN finished_products fp ON p.finished_product_id = fp.id
       LEFT JOIN cloud_products cp ON cp.supabase_product_id = fp.external_product_id
+      ${day ? 'WHERE p.production_date = ?' : ''}
       ORDER BY p.production_date DESC, p.created_at DESC
-    `).all() as Array<{ product_name: string; variant_label: string | null }>;
+    `).all(...(day ? [day] : [])) as Array<{ product_name: string; variant_label: string | null }>;
     return rows.map(row => ({ ...row, product_name: productDisplayName(row.product_name, row.variant_label) }));
   },
 

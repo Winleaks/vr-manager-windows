@@ -3,7 +3,7 @@ import ReactDOM from 'react-dom/client'
 import App from './App.tsx'
 import './index.css'
 
-function StartupConfirmation() {
+export function StartupConfirmation() {
   React.useEffect(() => { void window.desktopApi.system.rendererReady(); }, []);
   return null;
 }
