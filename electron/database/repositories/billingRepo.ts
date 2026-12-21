@@ -1,5 +1,6 @@
 import { resolveVrBakerEntities } from '../../integrations/vrBakerEntities';
 import { db } from '../db';
+import { readRevision } from '../readRevision.ts';
 import { invoicePaymentTerms } from '../../../src/shared/invoicePaymentTerms.ts';
 import { readInvoicePaymentTerms } from '../invoicePaymentTerms';
 import { normalBillingReadDatabase } from '../normalBillingVisibility';
@@ -281,8 +282,17 @@ export function upsertStoreFromSupabase(storeData: { id: string, name: string, a
   }
 }
 
+// Reuse only numbers already calculated for the normal client list. Never cache
+// visibility decisions, invoice details, or the routing/assignment list.
+let listAmounts: { revision: string; amounts: ReturnType<typeof getInvoiceFinancialsBatch> } | undefined;
 export function getAllCompaniesAndStores() {
-  return companiesAndStores(normalRead());
+  listAmounts = undefined;
+  const revision = readRevision(db);
+  return companiesAndStores(normalRead(), amounts => {
+    if (!db.inTransaction && amounts.size <= 50000 && readRevision(db) === revision) {
+      listAmounts = { revision, amounts };
+    }
+  });
 }
 
 /** Main-process only: required for protected assignment management and routing. */
@@ -290,7 +300,8 @@ export function getAllCompaniesAndStoresForRouting() {
   return companiesAndStores(db);
 }
 
-function companiesAndStores(db: typeof import('../db').db) {
+function companiesAndStores(db: typeof import('../db').db,
+  onAmounts?: (amounts: ReturnType<typeof getInvoiceFinancialsBatch>) => void) {
   const companies = db.prepare(`
     SELECT c.*, bi.legal_name AS issuer_name, bi.code AS issuer_code, bi.color AS issuer_color,
            bi.is_default AS issuer_is_default
@@ -303,8 +314,11 @@ function companiesAndStores(db: typeof import('../db').db) {
   const retired = retiredLegacyCompanyIds(db);
   const storesByCompany = new Map<number, any[]>();
   for (const store of stores) { const list=storesByCompany.get(store.company_id)||[]; list.push(store); storesByCompany.set(store.company_id,list); }
-  const open = db.prepare("SELECT i.id,s.company_id FROM invoices i JOIN stores s ON s.id=i.store_id WHERE i.status!='cancelled' AND COALESCE(s.is_one_off,0)=0").all() as {id:number;company_id:number}[];
+  // Credits can only reduce the amount due. Fully paid invoices cannot
+  // contribute to the list totals, even when they have historical credits.
+  const open = db.prepare("SELECT i.id,s.company_id FROM invoices i JOIN stores s ON s.id=i.store_id WHERE i.status!='cancelled' AND i.total_amount>COALESCE(i.paid_amount,0) AND COALESCE(s.is_one_off,0)=0").all() as {id:number;company_id:number}[];
   const financials = getInvoiceFinancialsBatch(db, open.map(row=>row.id));
+  onAmounts?.(financials);
   const totals = new Map<number,{count:number;amount:number}>();
   for(const row of open) { const amount=financials.get(row.id)!.outstanding; if(amount<=0.005)continue; const total=totals.get(row.company_id)||{count:0,amount:0};total.count++;total.amount+=amount;totals.set(row.company_id,total); }
   const creditsByCompany = new Map<number,any[]>();
@@ -324,6 +338,11 @@ function companiesAndStores(db: typeof import('../db').db) {
       unpaidTotal
     };
   });
+}
+
+function currentListAmounts() {
+  if (listAmounts && (db.inTransaction || readRevision(db) !== listAmounts.revision)) listAmounts = undefined;
+  return listAmounts?.amounts;
 }
 
 export function getCompanyProfileDetails(companyId: number) {
@@ -354,9 +373,11 @@ export function getCompanyProfileDetails(companyId: number) {
       ORDER BY i.invoice_date DESC, i.id DESC
     `).all(...storeIds) as any[];
 
-    const financialsById = getInvoiceFinancialsBatch(db, invoices.map(inv=>inv.id));
+    const cached = currentListAmounts();
+    const missing = invoices.filter(inv => !cached?.has(inv.id)).map(inv => inv.id);
+    const financialsById = getInvoiceFinancialsBatch(db, missing);
     // The editor and PDF actions fetch the complete, current invoice by ID.
-    invoices = invoices.map(inv => ({ ...inv, ...financialsById.get(inv.id)! }));
+    invoices = invoices.map(inv => ({ ...inv, ...(cached?.get(inv.id) ?? financialsById.get(inv.id)!) }));
   }
 
   const payments = db.prepare(`

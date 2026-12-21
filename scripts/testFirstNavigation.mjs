@@ -119,6 +119,29 @@ try {
  assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c!=='role')),['list','profile:1','profile:1']);
  await page.evaluate(()=>{
   const api=window.desktopApi;
+  const read=api.billing.getCompanyProfile;
+  api.billing.getCompanyProfile=id=>{
+   window.slowReads=(window.slowReads||0)+1;
+   api.billing.getCompanyProfile=read;
+   return new Promise(resolve=>{window.finishProfile=()=>resolve({company:{id,name:'Stale Company'},stores:[],invoices:[],payments:[]});});
+  };
+ });
+ await card.click();
+ await page.getByRole('heading',{level:1,name:'Test Company'}).waitFor();
+ assert.equal(await page.getByRole('button',{name:/Înregistrează Încasare/}).count(),0);
+ await page.getByText('Înapoi la lista de clienți').click();
+ await card.click();
+ await page.getByText('#VISIT-3-0',{exact:true}).waitFor();
+ await page.evaluate(async()=>{
+  window.finishProfile();
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+ });
+ assert.equal(await page.evaluate(()=>window.slowReads),1);
+ assert.equal(await page.getByText('#VISIT-3-0',{exact:true}).count(),1);
+ await page.getByText('Înapoi la lista de clienți').click();
+ console.log('PASS immediate client header, back during load and ignored stale response');
+ await page.evaluate(()=>{
+  const api=window.desktopApi;
   const payment={id:7,company_id:1,company_name:'Test Company',issuer_id:1,invoice_number:'CARD-7',
    payment_date:'2026-09-22',amount:25.75,method:'card',bank_name:null,edit_revision:15};
   api.system.getDeviceRole=async()=>({role:'writer'});

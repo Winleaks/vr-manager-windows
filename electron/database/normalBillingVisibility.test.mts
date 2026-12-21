@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { initialSchema } from './schema.ts';
+import * as revisions from './readRevision.ts';
 import * as visibility from './normalBillingVisibility.ts';
 import * as issuers from './billingIssuers.ts';
 import * as credits from './creditNotes.ts';
@@ -40,7 +41,7 @@ function fixture(verbose?: (sql:string)=>void) {
       VALUES(1,1,1,'CN-1','CN',1,'2026-09-20','Fixture','{}','{}',10,10),(2,2,1,'CN-2','CN',2,'2026-09-20','Fixture','{}','{}',90,90);
     INSERT INTO credit_note_invoice_links(credit_note_id,invoice_id,credited_net,credited_total) VALUES(1,1,10,10),(2,2,90,90);`);
   const mocks: Record<string, unknown> = {
-    '../db': { db }, '../normalBillingVisibility': visibility, '../billingReports.ts': reports,
+    '../db': { db }, '../readRevision.ts': revisions, '../normalBillingVisibility': visibility, '../billingReports.ts': reports,
     '../invoicePaymentTerms':terms, '../../../src/shared/invoicePaymentTerms.ts':sharedTerms,
     '../billingIssuers': issuers, '../creditNotes': credits, '../businessValidation': validation,
     '../../integrations/vrBakerEntities': resolvedEntities, '../entitySync': entities, '../legacyEntityRepair': legacy, './billingTransactions': transactions,
@@ -405,4 +406,51 @@ test('profile and payment history agree after posting, editing, retry, stale del
     assert.equal(repo.getCompanyProfileDetails(2),null);
     assert.equal((db.prepare('SELECT amount FROM payments WHERE company_id=2').get() as any).amount,600);
   } finally {db.close();}
+});
+
+test('small profile in a large invoice history stays scoped to the selected client', () => {
+  const { db, repo } = fixture();
+  try {
+    visibility.replaceNormalBillingVisibility(db, []);
+    db.exec(`WITH RECURSIVE ids(n) AS (SELECT 3 UNION ALL SELECT n+1 FROM ids WHERE n<50002)
+      INSERT INTO invoices(id,store_id,invoice_number,invoice_date,total_amount,paid_amount,status)
+      SELECT n,2,'OTHER-'||n,'2026-09-19',100,100,'paid' FROM ids;
+      INSERT INTO invoice_identities(invoice_id,issuer_id,series,sequence_number,reference,issuer_snapshot_json)
+      SELECT id,1,'TEST',id,invoice_number,'{}' FROM invoices WHERE id>2;
+      INSERT INTO payments(company_id,invoice_id,issuer_id,amount,payment_date,method)
+      SELECT 2,id,1,100,'2026-09-19','cash' FROM invoices WHERE id>2;`);
+    const listStart = performance.now();
+    const clients = repo.getAllCompaniesAndStores();
+    console.log({listMs:performance.now()-listStart});
+    assert.equal(clients.find((row:any) => row.id===2).unpaidTotal,210);
+    for (let visit=1; visit<=2; visit++) {
+      const start=performance.now();
+      const profile=repo.getCompanyProfileDetails(1);
+      console.log({visit,profileMs:performance.now()-start});
+      assert.equal(profile.invoices.length,1);
+      assert.equal(profile.payments.length,1);
+      assert.equal(profile.stats.totalUnpaid,70);
+    }
+  } finally { db.close(); }
+});
+
+test('profile reuses list amounts only until a write or a visibility change', () => {
+  let sums=0;
+  const {db,repo}=fixture(sql=>{if(sql.includes('SUM(link.credited_total)')) sums++;});
+  try {
+    visibility.replaceNormalBillingVisibility(db,[]);
+    repo.getAllCompaniesAndStores();
+    const before=sums;
+    assert.ok(before>0);
+    assert.equal(repo.getCompanyProfileDetails(1).stats.totalUnpaid,70);
+    assert.equal(sums,before);
+    db.exec("UPDATE credit_notes SET status='cancelled' WHERE id=1");
+    assert.equal(repo.getCompanyProfileDetails(1).stats.totalUnpaid,80);
+    assert.ok(sums>before);
+    repo.getAllCompaniesAndStores();
+    visibility.replaceNormalBillingVisibility(db,[1]);
+    assert.equal(repo.getCompanyProfileDetails(1),null);
+    visibility.invalidateNormalBillingVisibility(db);
+    assert.throws(()=>repo.getCompanyProfileDetails(2),/Vizibilitatea/);
+  } finally { db.close(); }
 });

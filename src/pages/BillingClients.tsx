@@ -27,8 +27,38 @@ interface Company {
   unpaidInvoicesCount?: number;
   unpaidTotal?: number;
   supabase_company_id?: string;
+  issuer_name?: string;
+  issuer_color?: string;
+  issuer_assignment_mode?: string;
   vrbaker_missing?: number;
   possible_duplicate?: boolean;
+}
+
+function ClientHeading({company, storeCount, onBack}: {company: Company; storeCount: number; onBack: () => void}) {
+  return (
+    <div>
+      <button
+        onClick={onBack}
+        className="flex items-center gap-2 text-indigo-600 hover:text-indigo-800 font-medium mb-3 transition-colors text-sm"
+      >
+        <ArrowLeft size={16} /> Înapoi la lista de clienți
+      </button>
+      <div className="flex items-center gap-3">
+        <div className="w-12 h-12 bg-indigo-600 text-white rounded-2xl flex items-center justify-center font-bold text-xl shadow-md shadow-indigo-600/20">
+          <Building2 size={24} />
+        </div>
+        <div>
+          <h1 className="text-3xl font-bold text-slate-900">{company.name}</h1>
+          <div className="flex items-center gap-4 text-sm text-slate-500 mt-1 flex-wrap">
+            {company.cui && <span>VAT No: <span className="font-semibold text-slate-800">{company.cui}</span></span>}
+            {company.reg_com && <span>CRN: <span className="font-semibold text-slate-800">{company.reg_com}</span></span>}
+            <span>{storeCount} magazine arondate</span>
+            <span className="text-white px-2 py-0.5 rounded-full text-xs font-semibold" style={{ backgroundColor: company.issuer_color || '#64748B' }}>{company.issuer_name || 'Emitent implicit'}{company.issuer_assignment_mode === 'default' ? ' · Implicit' : ''}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function BillingClients() {
@@ -45,6 +75,19 @@ export function BillingClients() {
   const [selectedCompanyId, setSelectedCompanyId] = useNavigationState<number | null>('company', null);
   const [profileData, setProfileData] = useState<any | null>(null);
   const profileRequest = useRef<symbol | null>(null);
+  const opening = useRef<{id: number; read: ReturnType<typeof api.billing.getCompanyProfile>} | null>(null);
+  const goBack = () => {
+    profileRequest.current = null;
+    opening.current = null;
+    setSelectedCompanyId(null);
+  };
+  const openProfile = (companyId: number) => {
+    // Start IPC before React removes the list. Consume this read only on this click.
+    const read = api.billing.getCompanyProfile(companyId);
+    void read.catch(() => {}); // The effect below reports errors if this profile is still open.
+    opening.current = { id: companyId, read };
+    setSelectedCompanyId(companyId);
+  };
   const openCompany = useRef(selectedCompanyId);
   const paymentPending = useRef(false);
   const updatePending = useRef(false);
@@ -114,7 +157,9 @@ export function BillingClients() {
     const request = Symbol();
     profileRequest.current = request;
     try {
-      const data = await api.billing.getCompanyProfile(companyId);
+      const pending = opening.current;
+      opening.current = null;
+      const data = await (pending?.id === companyId ? pending.read : api.billing.getCompanyProfile(companyId));
       if (request !== profileRequest.current) return;
       if (!data) throw new Error('Profilul nu mai este disponibil.');
       setProfileData(data);
@@ -332,7 +377,14 @@ export function BillingClients() {
   );
 
   if (selectedCompanyId && !profileReady) {
-    return <div className="p-10 text-center" role="status">Se încarcă profilul clientului...</div>;
+    const company = companies.find(row => row.id === selectedCompanyId);
+    return <div ref={scrollRef} className="p-8 max-w-7xl mx-auto space-y-8">
+      {company ? <ClientHeading company={company} storeCount={company.stores?.length ?? 0} onBack={goBack} /> :
+        <button onClick={goBack} className="flex items-center gap-2 text-indigo-600 text-sm"><ArrowLeft size={16} /> Înapoi la lista de clienți</button>}
+      <div className="flex items-center gap-2 text-slate-500 text-sm" role="status">
+        <Loader2 size={16} className="animate-spin" /> Se actualizează facturile și soldurile…
+      </div>
+    </div>;
   }
 
   const filteredCompanies = selectedCompanyId ? [] : companies.filter(c =>
@@ -382,28 +434,7 @@ export function BillingClients() {
         {isWriter && <StatementActions companyId={company.id} issuers={profileData.issuers || []} />}
         {/* Header Profil Companie */}
         <div className="flex items-center justify-between flex-wrap gap-4">
-          <div>
-            <button
-              onClick={() => setSelectedCompanyId(null)}
-              className="flex items-center gap-2 text-indigo-600 hover:text-indigo-800 font-medium mb-3 transition-colors text-sm"
-            >
-              <ArrowLeft size={16} /> Înapoi la lista de clienți
-            </button>
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 bg-indigo-600 text-white rounded-2xl flex items-center justify-center font-bold text-xl shadow-md shadow-indigo-600/20">
-                <Building2 size={24} />
-              </div>
-              <div>
-                <h1 className="text-3xl font-bold text-slate-900">{company.name}</h1>
-                <div className="flex items-center gap-4 text-sm text-slate-500 mt-1 flex-wrap">
-                  {company.cui && <span>VAT No: <span className="font-semibold text-slate-800">{company.cui}</span></span>}
-                  {company.reg_com && <span>CRN: <span className="font-semibold text-slate-800">{company.reg_com}</span></span>}
-                  <span>{stores.length} magazine arondate</span>
-                  <span className="text-white px-2 py-0.5 rounded-full text-xs font-semibold" style={{ backgroundColor: company.issuer_color || '#64748B' }}>{company.issuer_name || 'Emitent implicit'}{company.issuer_assignment_mode === 'default' ? ' · Implicit' : ''}</span>
-                </div>
-              </div>
-            </div>
-          </div>
+          <ClientHeading company={company} storeCount={stores.length} onBack={goBack} />
 
           <div className="flex items-center gap-3">
             <select value={profileIssuerFilter} onChange={(e) => setProfileIssuerFilter(e.target.value)} className="border border-slate-200 bg-white rounded-xl px-3 py-3 text-sm font-semibold"><option value="all">Toate societățile</option>{(profileData.issuers || []).map((issuer: any) => <option key={issuer.id} value={issuer.id}>{issuer.legal_name}</option>)}</select>
@@ -1015,7 +1046,7 @@ export function BillingClients() {
             return (
               <div 
                 key={company.id} 
-                onClick={() => setSelectedCompanyId(company.id)}
+                onClick={() => openProfile(company.id)}
                 className="bg-white rounded-2xl border border-slate-200 hover:border-indigo-500/50 shadow-sm hover:shadow-md transition-all cursor-pointer flex flex-col justify-between group overflow-hidden"
               >
                 <div className="p-6">
