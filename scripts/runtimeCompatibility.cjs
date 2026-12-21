@@ -19,4 +19,23 @@ function compatibilityIdForFile(file, digest) {
   return equivalents[file]?.[digest] ?? digest;
 }
 
-module.exports = { compatibilityIdForFile };
+// The Windows runtime ID historically included the complete npm lockfile.
+// Only this reviewed dev-only dataset update produced identical application assets.
+// npm and component signing continue to use the actual versions and integrity values.
+function lockForRuntimeId(lock) {
+  const snapshot = structuredClone(lock);
+  delete snapshot.version;
+  delete snapshot.packages[''].version;
+  const data = snapshot.packages['node_modules/caniuse-lite'];
+  if (data?.dev === true &&
+      data.version === '1.0.30001835' &&
+      data.resolved === 'https://registry.npmjs.org/caniuse-lite/-/caniuse-lite-1.0.30001835.tgz' &&
+      data.integrity === 'sha512-IG9v1v4TDMba/t3JZ1D1z1N+t2WIkFg3OnHbYwKR0tgbFbDK86BjYKUF1tPV4AzSESzvrSEDCPHvNs6oL5oyww==') {
+    data.version = '1.0.30001800';
+    data.resolved = 'https://registry.npmjs.org/caniuse-lite/-/caniuse-lite-1.0.30001800.tgz';
+    data.integrity = 'sha512-MMHtuAz9Ys840zAY5F4k6fV5GaivZ9sPk+nz0mY+GYVzRBnYkN0mpqkSR92oWRQ19yQWo4HvBV/FnC16AJX8MA==';
+  }
+  return snapshot;
+}
+
+module.exports = { compatibilityIdForFile, lockForRuntimeId };

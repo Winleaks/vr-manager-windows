@@ -27,3 +27,25 @@ for (const file of ['component-runtime/store.cjs', 'electron/database/db.ts']) {
     }
   });
 }
+
+test('only the reviewed Browserslist data change preserves the installed runtime', () => {
+  const lock = JSON.parse(readFileSync(new URL('../../package-lock.json', import.meta.url), 'utf8'));
+  const key = 'node_modules/caniuse-lite';
+  const original = structuredClone(lock);
+  const normalized = compatibility.lockForRuntimeId(lock);
+  assert.deepEqual(lock, original);
+  assert.equal(normalized.packages[key].version, '1.0.30001800');
+  assert.equal(lock.packages[key].version, '1.0.30001835');
+  assert.equal(normalized.version, undefined);
+  assert.equal(normalized.packages[''].version, undefined);
+
+  for (const change of [{ dev: false }, { version: '1.0.30001836' }, { resolved: 'other' }, { integrity: 'other' }]) {
+    const modified = structuredClone(lock);
+    Object.assign(modified.packages[key], change);
+    assert.deepEqual(compatibility.lockForRuntimeId(modified).packages[key], modified.packages[key]);
+  }
+
+  const withNativeChange = structuredClone(lock);
+  withNativeChange.packages['node_modules/better-sqlite3'].version = 'changed';
+  assert.notDeepEqual(compatibility.lockForRuntimeId(withNativeChange), normalized);
+});
