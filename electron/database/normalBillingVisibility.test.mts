@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { randomUUID } from 'node:crypto';
+import * as transactions from './repositories/billingTransactions.ts';
 import Database from 'better-sqlite3';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
@@ -41,7 +43,7 @@ function fixture(verbose?: (sql:string)=>void) {
     '../db': { db }, '../normalBillingVisibility': visibility, '../billingReports.ts': reports,
     '../invoicePaymentTerms':terms, '../../../src/shared/invoicePaymentTerms.ts':sharedTerms,
     '../billingIssuers': issuers, '../creditNotes': credits, '../businessValidation': validation,
-    '../../integrations/vrBakerEntities': resolvedEntities, '../entitySync': entities, '../legacyEntityRepair': legacy, './billingTransactions': {},
+    '../../integrations/vrBakerEntities': resolvedEntities, '../entitySync': entities, '../legacyEntityRepair': legacy, './billingTransactions': transactions,
   };
   const compiled = ts.transpileModule(readFileSync(new URL('./repositories/billingRepo.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const repo: any = {};
@@ -350,5 +352,57 @@ test('client history keeps latest payment revisions, financials and visibility a
         assert.equal(rows.find((p:any)=>p.id===3).edit_revision,0);
       }
     }
+  } finally {db.close();}
+});
+
+test('profile and payment history agree after posting, editing, retry, stale delete and deletion', () => {
+  const {db,repo}=fixture();
+  try {
+    visibility.replaceNormalBillingVisibility(db,[2]);
+    db.exec(`INSERT INTO invoices(id,store_id,invoice_number,invoice_date,total_amount,paid_amount,status)
+      VALUES(3,1,'CHECK-3','2026-09-21',50,0,'unpaid');
+      INSERT INTO invoice_identities(invoice_id,issuer_id,series,sequence_number,reference,issuer_snapshot_json)
+      VALUES(3,1,'TEST',3,'CHECK-3','{}')`);
+    const check = (paid:number) => {
+      const profile=repo.getCompanyProfileDetails(1);
+      const rows=repo.getPaymentReport('2026-09-01','2026-09-30');
+      assert.equal(rows.length,paid ? 2 : 1);
+      assert.equal(profile.payments.length,rows.length);
+      for(const row of rows){
+        assert.equal(row.company_id,1);
+        const local=profile.payments.find((p:any)=>p.id===row.id);
+        for(const key of ['amount','method','bank_name','invoice_id','issuer_id','payment_date','edit_revision'])
+          assert.equal(local[key],row[key]);
+      }
+      assert.equal(profile.stats.totalUnpaid,120-paid);
+      assert.equal(profile.stats.totalPaid,20+paid);
+      assert.equal(profile.invoices.find((i:any)=>i.id===3).outstanding,50-paid);
+      assert.equal(repo.getAllCompaniesAndStores()[0].unpaidTotal,120-paid);
+      assert.equal(repo.getInvoiceById(3).paid_amount,paid);
+      return rows.find((row:any)=>row.invoice_id===3);
+    };
+    check(0);
+    repo.recordCompanyPayment({companyId:1,issuerId:1,invoiceId:3,amount:12.25,paymentDate:'2026-09-21',method:'cash'});
+    const initial=check(12.25);
+    assert.equal(initial.edit_revision,0);
+    const edit={id:initial.id,amount:25.75,method:'card',operationId:randomUUID(),expectedRevision:initial.edit_revision,
+      paymentDate:'2026-09-22',reason:'Test correction'};
+    const saved=repo.updatePayment(edit);
+    assert.deepEqual(repo.updatePayment(edit),saved);
+    const current=check(25.75);
+    assert.ok(current.edit_revision>0);
+    assert.equal(current.method,'card');
+    assert.equal(current.bank_name,null);
+    assert.equal(repo.getPaymentReport('2026-09-21','2026-09-21').length,0);
+    assert.throws(()=>repo.updatePayment({...edit,operationId:randomUUID()}),/între timp/);
+    const remove={id:current.id,expectedAmount:current.amount,expectedRevision:current.edit_revision,
+      operationId:randomUUID(),reason:'Test deletion'};
+    assert.throws(()=>repo.deletePayment({...remove,expectedRevision:0}),/între timp/);
+    check(25.75);
+    const removed=repo.deletePayment(remove);
+    assert.deepEqual(repo.deletePayment(remove),removed);
+    check(0);
+    assert.equal(repo.getCompanyProfileDetails(2),null);
+    assert.equal((db.prepare('SELECT amount FROM payments WHERE company_id=2').get() as any).amount,600);
   } finally {db.close();}
 });

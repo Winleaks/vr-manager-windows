@@ -8,6 +8,12 @@ import { notify } from '../utils/feedback';
 const money = (value: number) => value.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const inputStyle = 'w-full min-w-0 border border-slate-200 rounded-xl px-3 py-2.5 bg-slate-50 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500';
 
+function paymentMethod(method: string, bank?: string | null) {
+  if (method === 'card') return bank ? `Card · ${bank}` : 'Card';
+  if (method === 'transfer') return bank || 'Transfer';
+  return method === 'cash' ? 'Cash' : method || '—';
+}
+
 export function BillingPayments() {
   const [from, setFrom] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [to, setTo] = useState(format(new Date(), 'yyyy-MM-dd'));
@@ -82,7 +88,7 @@ export function BillingPayments() {
               <td className="px-5 py-4"><div className="font-semibold text-slate-800">{row.company_name}</div><div className="text-xs text-slate-500 mt-1">{row.store_name}</div></td>
               <td className="px-5 py-4 text-slate-600">{row.issuer_name}</td>
               <td className="px-5 py-4 font-semibold text-indigo-600 whitespace-nowrap">{row.invoice_number || 'Avans / credit'}</td>
-              <td className="px-5 py-4"><span className="inline-flex rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">{row.method === 'transfer' ? row.bank_name || 'Transfer' : 'Cash'}</span></td>
+              <td className="px-5 py-4"><span className="inline-flex rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">{paymentMethod(row.method, row.bank_name)}</span></td>
               <td className="px-5 py-4 text-right font-bold text-slate-900 whitespace-nowrap">£{money(Number(row.amount))}</td>
               <td className="px-5 py-4 text-right">{isWriter && <button type="button" onClick={() => setPendingDeletion({ ...row, operationId: crypto.randomUUID() })} title="Șterge încasarea" aria-label={`Șterge încasarea de £${money(Number(row.amount))} pentru ${row.company_name}`} className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-rose-50 hover:text-rose-700"><Trash2 size={16} /></button>}</td>
             </tr>)}{!filtered.length && <tr><td colSpan={7} className="p-12 text-center text-slate-500"><History size={36} aria-hidden="true" className="mx-auto text-slate-300 mb-3" />Nu există plăți pentru filtrele selectate.</td></tr>}</tbody>

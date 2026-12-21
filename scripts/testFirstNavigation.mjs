@@ -117,6 +117,40 @@ try {
  }
  await card.waitFor();
  assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c!=='role')),['list','profile:1','profile:1']);
+ await page.evaluate(()=>{
+  const api=window.desktopApi;
+  const payment={id:7,company_id:1,company_name:'Test Company',issuer_id:1,invoice_number:'CARD-7',
+   payment_date:'2026-09-22',amount:25.75,method:'card',bank_name:null,edit_revision:15};
+  api.system.getDeviceRole=async()=>({role:'writer'});
+  api.billing.getPaymentReport=async()=>[payment,{...payment,id:8,method:'card',bank_name:'HSBC'},
+   {...payment,id:9,method:'cash'},{...payment,id:10,method:'transfer',bank_name:'Virgin'}];
+  api.billing.getCompanyProfile=async()=>({company:{id:1,name:'Test Company'},stores:[],invoices:[],payments:[payment],issuers:[]});
+  api.billing.updatePayment=async input=>{window.correction=input;return {allocations:[]};};
+  location.hash='/facturare/plati';
+ });
+ await page.locator('tbody tr').first().waitFor();
+ assert.deepEqual(await page.locator('tbody tr td:nth-child(5)').allTextContents(),['Card','Card · HSBC','Cash','Virgin']);
+ await page.evaluate(()=>location.hash='/facturare/clienti');
+ await card.click();
+ await page.getByRole('button',{name:/Istoric Încasări/}).click();
+ await page.getByTitle('Modifică încasarea',{exact:true}).click();
+ const correction=page.getByRole('dialog',{name:'Modifică încasarea'});
+ const bank=correction.getByLabel('Banca');
+ assert.equal(await bank.inputValue(),'');
+ await correction.getByRole('button',{name:'Transfer',exact:true}).click();
+ assert.equal(await bank.evaluate(el=>el.validity.valueMissing),true);
+ await correction.getByRole('button',{name:'Card',exact:true}).click();
+ await correction.getByLabel('Data plății').fill('2026-09-23');
+ await correction.getByLabel('Motivul modificării').fill('Test date');
+ await correction.getByRole('button',{name:'Salvează modificarea'}).click();
+ await correction.waitFor({state:'hidden'});
+ const updated=await page.evaluate(()=>window.correction);
+ assert.equal(updated.bankName,undefined);
+ assert.equal(updated.method,'card');
+ assert.equal(updated.expectedRevision,15);
+ assert.equal(updated.paymentDate,'2026-09-23');
+ assert.equal(updated.amount,25.75);
+ console.log('PASS payment history methods and date-only card correction without adding a bank');
  await page.evaluate(()=>location.hash='/facturare/exporturi');
  await page.getByText('Exportă în Excel').waitFor();
  assert.equal(files.some(f=>/excel|workbook|pdf-/i.test(f)),false);

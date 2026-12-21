@@ -84,7 +84,7 @@ export function BillingClients() {
   const [isAssigningIssuer, setIsAssigningIssuer] = useState(false);
   const [issuerAssignmentNotice, setIssuerAssignmentNotice] = useState('');
   const [editingPayment, setEditingPayment] = useState<any | null>(null);
-  const [paymentEditForm, setPaymentEditForm] = useState({ amount: '', method: 'cash' as 'cash' | 'transfer' | 'card', bankName: 'Barclays' as 'Barclays' | 'Virgin' | 'HSBC', paymentDate: '', reason: '' });
+  const [paymentEditForm, setPaymentEditForm] = useState({ amount: '', method: 'cash' as 'cash' | 'transfer' | 'card', bankName: '', paymentDate: '', reason: '' });
   const [isUpdatingPayment, setIsUpdatingPayment] = useState(false);
   const [pendingCreditReversal, setPendingCreditReversal] = useState<any | null>(null);
   const [pendingPaymentDeletion, setPendingPaymentDeletion] = useState<any | null>(null);
@@ -224,7 +224,7 @@ export function BillingClients() {
     setPaymentEditForm({
       amount: Number(payment.amount).toFixed(2),
       method: payment.method === 'card' ? 'card' : payment.method === 'transfer' ? 'transfer' : 'cash',
-      bankName: payment.bank_name === 'HSBC' ? 'HSBC' : payment.bank_name === 'Virgin' ? 'Virgin' : 'Barclays',
+      bankName: payment.bank_name || '',
       paymentDate: payment.payment_date,
       reason: '',
     });
@@ -247,7 +247,7 @@ export function BillingClients() {
         expectedRevision: editingPayment.edit_revision ?? 0,
         amount,
         method: paymentEditForm.method,
-        bankName: paymentEditForm.method !== 'cash' ? paymentEditForm.bankName : undefined,
+        bankName: paymentEditForm.method !== 'cash' && paymentEditForm.bankName ? paymentEditForm.bankName : undefined,
         reason: paymentEditForm.reason.trim(),
         paymentDate: paymentEditForm.paymentDate,
       });
@@ -913,7 +913,11 @@ export function BillingClients() {
                 <label className="block text-xs font-semibold uppercase text-slate-600">Suma încasată (£)<NumericInput decimalScale={2} required value={paymentEditForm.amount} onValueChange={(amount) => setPaymentEditForm((current) => ({ ...current, amount }))} className="mt-1 block w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 font-mono text-lg font-bold" /></label>
                 <div><div className="mb-1.5 text-xs font-semibold uppercase text-slate-600">Metodă plată</div><div className="grid grid-cols-2 gap-3"><button type="button" onClick={() => setPaymentEditForm((current) => ({ ...current, method: 'cash' }))} className={`rounded-xl border p-3 text-sm font-bold ${paymentEditForm.method === 'cash' ? 'border-amber-500 bg-amber-500 text-white' : 'border-slate-200 bg-slate-50 text-slate-700'}`}><Banknote size={17} className="mr-2 inline" />Cash</button><button type="button" onClick={() => setPaymentEditForm((current) => ({ ...current, method: 'transfer' }))} className={`rounded-xl border p-3 text-sm font-bold ${paymentEditForm.method === 'transfer' ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-200 bg-slate-50 text-slate-700'}`}><CreditCard size={17} className="mr-2 inline" />Transfer</button></div></div>
                 <button type="button" aria-pressed={paymentEditForm.method === 'card'} onClick={() => setPaymentEditForm(current => ({ ...current, method: 'card' }))} className="rounded-xl border p-3 text-sm font-bold">Card</button>
-                {paymentEditForm.method !== 'cash' && <label className="block text-xs font-semibold uppercase text-slate-600">Banca<select value={paymentEditForm.bankName} onChange={(event) => setPaymentEditForm((current) => ({ ...current, bankName: event.target.value as 'Barclays' | 'Virgin' | 'HSBC' }))} className="mt-1 block w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm"><option value="Barclays">Barclays</option><option value="Virgin">Virgin</option><option value="HSBC">HSBC</option></select></label>}
+                {paymentEditForm.method !== 'cash' && <label className="block text-xs font-semibold uppercase text-slate-600">Banca<select required={paymentEditForm.method === 'transfer'} value={paymentEditForm.bankName} onChange={(event) => setPaymentEditForm((current) => ({ ...current, bankName: event.target.value }))} className="mt-1 block w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm">
+                  <option value="">{paymentEditForm.method === 'transfer' ? 'Selectează banca' : 'Fără bancă specificată'}</option>
+                  {paymentEditForm.bankName && !['Barclays', 'Virgin', 'HSBC'].includes(paymentEditForm.bankName) &&
+                    <option disabled value={paymentEditForm.bankName}>{paymentEditForm.bankName}</option>}
+                  <option value="Barclays">Barclays</option><option value="Virgin">Virgin</option><option value="HSBC">HSBC</option></select></label>}
                 <label className="block text-xs font-semibold text-slate-600">Data plății<input required type="date" value={paymentEditForm.paymentDate} onChange={(event) => setPaymentEditForm(current => ({ ...current, paymentDate: event.target.value }))} className="mt-1 block border rounded-xl px-3 py-2.5" /></label>
                 <label className="block text-xs font-semibold uppercase text-slate-600">Motivul modificării<input required maxLength={500} value={paymentEditForm.reason} onChange={(event) => setPaymentEditForm((current) => ({ ...current, reason: event.target.value }))} className="mt-1 block w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm" placeholder="Ex.: sumă introdusă greșit" /></label>
                 <p className="text-xs text-slate-500">Introdu suma corectă, nu diferența. Pentru o încasare pe factură, surplusul achită celelalte facturi restante ale aceleiași companii și aceluiași emitent, apoi rămâne avans. Alocările apar separat în istoric. Modificarea este păstrată în jurnalul de audit.</p>
