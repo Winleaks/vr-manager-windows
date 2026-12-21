@@ -1,3 +1,8 @@
+### VR - Hub Management v0.1.167
+
+- Am actualizat datele Browserslist și am eliminat 18 avertismente de lint.
+- Actualizarea folosește componentele existente. Nu necesită reinstalarea aplicației și nu modifică structura bazei de date.
+
 ### VR - Hub Management v0.1.166
 
 - Dashboardul și producția zilnică citesc doar datele necesare afișării. Listele și rapoartele evită încărcările repetate.
