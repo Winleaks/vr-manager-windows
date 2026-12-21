@@ -10,7 +10,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import ExcelJS from 'exceljs';
 import {customerDebtWorkbook} from '../src/utils/customerDebtWorkbook.ts';
 import storeLib from '../component-runtime/store.cjs';
-const {hash,createStore}=storeLib;
+const {hash,createStore,verify,compare}=storeLib;
 if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true') throw Error('Requires disposable Windows CI.');
 const {version,previousFull,mode}=JSON.parse(fs.readFileSync('component-build/release.json'));
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'hub-upgrade-'));
@@ -22,7 +22,7 @@ function install(file) {
   execFileSync(path.resolve(file),['/S','/D='+target],{timeout:180000,stdio:'inherit',windowsVerbatimArguments:true});
   assert.ok(fs.existsSync(exe),'Expected installed Hub executable');
 }
-async function launch(role,expectedVersion,checkReport) {
+async function launch(role,expectedVersion,checkReport,runtime) {
   fs.writeFileSync(path.join(home,'device-state.json'),JSON.stringify({role}));
   const port=19273;
   const proc=spawn(exe,['--user-data-dir='+home,'--remote-debugging-port='+port,'--remote-debugging-address=127.0.0.1','--enable-logging'],{stdio:['ignore','pipe','pipe']});
@@ -54,6 +54,12 @@ async function launch(role,expectedVersion,checkReport) {
     assert.equal((await evaluate('window.desktopApi.system.getDeviceRole()')).role,role);
     const rendered=await evaluate("new Promise(r=>{const tick=()=>document.getElementById('root')?.childElementCount?r(true):setTimeout(tick,50);tick()})");
     assert.equal(rendered,true);
+    if(runtime){
+      // A rendered page alone does not prove that the trial was committed.
+      const state=path.join(home,'component-updates',runtime,previousFull.slice(1),'active.json');
+      for(let i=0;i<100 && JSON.parse(fs.readFileSync(state)).current!==expectedVersion;i++)await delay(100);
+      assert.deepEqual(JSON.parse(fs.readFileSync(state)),{current:expectedVersion});
+    }
     if(checkReport){
       await evaluate("location.hash='/facturare/exporturi'");
       assert.equal(await evaluate("new Promise(r=>{const tick=()=>[...document.querySelectorAll('option')].some(o=>o.textContent==='Clienți cu debit')?r(true):setTimeout(tick,50);tick()})"),true);
@@ -99,29 +105,54 @@ if (checkCreditSwitch) db.exec(`
 db.close();
 if (mode==='components') {
   const base=path.join(target,'resources','hub-base');
-  const store=createStore(base,path.join(home,'component-updates'),fs.readFileSync(path.join(target,'resources','hub-component-public.pem')));
-  store.start();
+  const key=fs.readFileSync(path.join(target,'resources','hub-component-public.pem'));
+  const open=()=>createStore(base,path.join(home,'component-updates'),key);
+  const previousEnvelope=JSON.parse(fs.readFileSync('component-build/previous-channel.json'));
+  const previous=verify(previousEnvelope,key);
+  const runtime=previous.runtime;
+  const fetchPublished=async file=>{
+    const r=await fetch('https://github.com/Winleaks/vr-manager-windows/releases/download/v'+file.origin+'/component-'+file.hash);
+    assert.ok(r.ok);return Buffer.from(await r.arrayBuffer());
+  };
+  // The latest installer can be several versions behind the active channel.
+  // Recreate that channel first, then exercise the actual incremental hop.
+  const original=open();
+  if(compare(previous.version,original.start().manifest.version)>0){
+    await original.stage(original.plan(previousEnvelope),fetchPublished,()=>{});
+    original.activate(previous.version);
+    await launch('viewer',previous.version,false,runtime);
+  }
+  const store=open();
+  assert.equal(store.start().manifest.version,previous.version);
   const update=store.plan(JSON.parse(fs.readFileSync('component-build/assets/component-channel.json')));
   const fingerprint = file => {
     const stat = fs.statSync(file,{bigint:true});
     return [stat.ino,stat.mtimeNs,hash(fs.readFileSync(file))];
   };
-  const installed = new Map([exe,dbPath,...update.local.values()].map(file=>[file,fingerprint(file)]));
+  const installed = new Map([exe,dbPath,...store.base.files.map(file=>path.join(base,file.name)),...update.local.values()]
+    .map(file=>[file,fingerprint(file)]));
+  const unchanged=new Set(previous.files.map(file=>file.hash));
+  const changed=update.manifest.files.filter(f=>!unchanged.has(f.hash));
+  assert.deepEqual(new Set(fs.readdirSync('component-build/assets')),
+    new Set(['component-channel.json',...changed.map(f=>'component-'+f.hash)]),
+    'Expected only new component content and the signed manifest');
   const transferredHashes = new Set();
   await store.stage(update,async file=>{
     assert.ok(!update.local.has(file.hash) && !transferredHashes.has(file.hash),'Duplicate component transfer');
     transferredHashes.add(file.hash);
-    if(file.origin===version)return fs.readFileSync(path.join('component-build/assets','component-'+file.hash));
-    const r=await fetch('https://github.com/Winleaks/vr-manager-windows/releases/download/v'+file.origin+'/component-'+file.hash);
-    assert.ok(r.ok);return Buffer.from(await r.arrayBuffer());
+    assert.ok(!unchanged.has(file.hash),'Downloaded an unchanged component');
+    assert.equal(file.origin,version);
+    return fs.readFileSync(path.join('component-build/assets','component-'+file.hash));
   },()=>{});
+  assert.deepEqual(transferredHashes,new Set(update.manifest.files.filter(f=>!update.local.has(f.hash)).map(f=>f.hash)));
   store.activate(version);
   for(const [file,initial] of installed) assert.deepEqual(fingerprint(file),initial,'Original file changed during activation: '+path.basename(file));
   console.log('Verified unchanged source files:',installed.size,'unique downloads:',transferredHashes.size);
-  await launch('writer',version,true);
-  await launch('viewer',version,true);
+  await launch('writer',version,true,runtime);
+  await launch('viewer',version,true,runtime);
   for (const [file,initial] of installed) {
-    if (file !== dbPath) assert.deepEqual(fingerprint(file),initial,'Installed program file changed after restart');
+    // healthy() removes the previous cache, never the installed base.
+    if (file===exe || file.startsWith(base+path.sep)) assert.deepEqual(fingerprint(file),initial,'Installed program file changed after restart');
   }
   const verified=new DatabaseSync(dbPath,{readOnly:true});
   assert.equal(verified.prepare('PRAGMA integrity_check').get().integrity_check,'ok');

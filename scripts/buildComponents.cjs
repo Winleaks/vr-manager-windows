@@ -35,15 +35,21 @@ async function build() {
   if (compare(version,latest.tagName.slice(1))<=0) throw Error('Release version already in use.');
   fs.mkdirSync(base,{recursive:true});
   fs.mkdirSync(output,{recursive:true});
-  let previous;
+  let previous, previousEnvelope;
   if (latest.assets.some(a=>a.name==='component-channel.json')) {
     const response=await fetch(releases+'/download/'+latest.tagName+'/component-channel.json');
     if (!response.ok) throw Error('Could not load previous signed manifest.');
-    previous=verify(await response.json(),key);
+    previousEnvelope=await response.json();
+    previous=verify(previousEnvelope,key);
     if (compare(version,previous.version)<=0) throw Error('Component version already published.');
   } else if (latest.tagName!=='v0.1.155') throw Error('Missing stable component channel.');
   const runtime=runtimeId();
   const mode=previous?.runtime===runtime?'components':'installer';
+  // This release is component-only. A runtime/configuration drift must stop
+  // preparation before the workflow can select the full installer.
+  if (version==='0.1.168' && (mode!=='components' || previous?.version!=='0.1.167'))
+    throw Error('0.1.168 requires the compatible signed 0.1.167 component channel.');
+  if (mode==='components') fs.writeFileSync(path.join(root,'previous-channel.json'),JSON.stringify(previousEnvelope));
   const origins=new Map((mode==='components'?previous.files:[]).map(f=>[f.hash,f.origin]));
   const files=[];
   for(const dir of ['dist','dist-electron']) {
