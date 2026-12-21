@@ -1,3 +1,11 @@
+### VR - Hub Management v0.1.169
+
+- Facturare și Daily Cash se pregătesc în fundal pentru o primă deschidere mai rapidă. Listele de produse și angajați se citesc la deschiderea formularelor.
+- Fișa clientului și istoricul încasărilor se încarcă mai repede. Plățile cu cardul sunt afișate corect, iar modificarea datei păstrează banca nespecificată.
+- La emiterea unui Credit Note, aplicația semnalează dacă factura nu mai este eligibilă. Dacă generarea PDF-ului eșuează după emitere, documentul poate fi recuperat din listă.
+- Daily Cash verifică produsele și angajații la redeschiderea bonului. Filtrul „Azi” folosește data locală și trece la ziua nouă după miezul nopții.
+- Actualizarea de la 0.1.168 descarcă doar componentele schimbate, fără reinstalare și fără modificări ale structurii bazei de date.
+
 ### VR - Hub Management v0.1.168
 
 - Facturile se încarcă cu mai puține citiri din baza de date. Lista își păstrează poziția după salvare, iar rezultatele vechi sunt blocate în timpul căutării.
