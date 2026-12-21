@@ -98,27 +98,28 @@ export function BillingInvoices() {
     const timer = setTimeout(() => setDebouncedSearch(searchQuery), 250);
     return () => clearTimeout(timer);
   }, [searchQuery]);
-  const filterKey = JSON.stringify([debouncedSearch, statusFilter, issuerFilter, useDateFilter, startDate, endDate]);
-  const previousFilter = useRef(filterKey);
-  const loadInvoices = useCallback(async () => {
+  // Changing a filter requests page one. Applying the returned page number
+  // (including a server-side clamp) must not start a second identical read.
+  const requestedPage = useRef(1);
+  const loadInvoices = useCallback(async (target = requestedPage.current) => {
     const id = ++requestId.current;
-    const requestedPage = previousFilter.current === filterKey ? page : 1;
-    previousFilter.current = filterKey;
+    requestedPage.current = target;
     setLoading(true); setLoadError('');
     try {
-      const result = await api.billing.getInvoicePage({page: requestedPage, search: debouncedSearch, status: statusFilter,
+      const result = await api.billing.getInvoicePage({page: target, search: debouncedSearch, status: statusFilter,
         startDate: useDateFilter ? format(startDate, 'yyyy-MM-dd') : undefined,
         endDate: useDateFilter ? format(endDate, 'yyyy-MM-dd') : undefined,
         issuerId: issuerFilter === 'all' ? undefined : Number(issuerFilter)});
       if (id !== requestId.current) return;
+      requestedPage.current = result.page;
       setInvoices(result.rows); setTotal(result.total); setPage(result.page);
     } catch (error) {
       if (id === requestId.current) setLoadError(error instanceof Error ? error.message : 'Facturile nu au putut fi încărcate.');
     } finally { if (id === requestId.current) setLoading(false); }
-  }, [page, filterKey, debouncedSearch, statusFilter, issuerFilter, useDateFilter, startDate, endDate]);
+  }, [debouncedSearch, statusFilter, issuerFilter, useDateFilter, startDate, endDate]);
   useEffect(() => {
     const requests = requestId;
-    void loadInvoices();
+    void loadInvoices(1);
     return () => { requests.current++; };
   }, [loadInvoices]);
 
@@ -289,7 +290,7 @@ export function BillingInvoices() {
       {loadError && <div role="alert" className="mb-4 text-red-700">{loadError} <button onClick={() => void loadInvoices()} className="underline">Reîncearcă</button></div>}
       <div className="flex items-center justify-between gap-3 mb-3">
         <span role="status">{loading ? 'Se încarcă facturile...' : `${total} ${total === 1 ? 'factură' : 'facturi'} · Pagina ${page} din ${Math.max(1, Math.ceil(total / 50))}`}</span>
-        <div className="flex gap-3"><button disabled={loading || page <= 1} onClick={() => setPage(p => p-1)} className="disabled:opacity-40">Înapoi</button><button disabled={loading || page*50 >= total} onClick={() => setPage(p => p+1)} className="disabled:opacity-40">Înainte</button></div>
+        <div className="flex gap-3"><button disabled={loading || page <= 1} onClick={() => void loadInvoices(page-1)} className="disabled:opacity-40">Înapoi</button><button disabled={loading || page*50 >= total} onClick={() => void loadInvoices(page+1)} className="disabled:opacity-40">Înainte</button></div>
       </div>
       {/* Tabel cu facturi */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">

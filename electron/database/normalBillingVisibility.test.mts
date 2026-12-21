@@ -9,6 +9,7 @@ import * as visibility from './normalBillingVisibility.ts';
 import * as issuers from './billingIssuers.ts';
 import * as credits from './creditNotes.ts';
 import * as reports from './billingReports.ts';
+import * as sharedTerms from '../../src/shared/invoicePaymentTerms.ts';
 import * as terms from './invoicePaymentTerms.ts';
 import * as validation from './businessValidation.ts';
 import * as entities from './entitySync.ts';
@@ -17,8 +18,8 @@ import * as legacy from './legacyEntityRepair.ts';
 import { installDocumentSyncQueue, documentSyncStatus } from './documentSyncQueue.ts';
 import { installBillingPublication } from './billingPublication.ts';
 
-function fixture() {
-  const db = new Database(':memory:');
+function fixture(verbose?: (sql:string)=>void) {
+  const db = new Database(':memory:',verbose?{verbose}:{});
   db.pragma('foreign_keys=ON');
   db.exec(initialSchema);
   issuers.ensureBillingIssuerSchema(db); credits.ensureCreditNoteSchema(db); entities.installEntitySyncState(db);
@@ -38,7 +39,7 @@ function fixture() {
     INSERT INTO credit_note_invoice_links(credit_note_id,invoice_id,credited_net,credited_total) VALUES(1,1,10,10),(2,2,90,90);`);
   const mocks: Record<string, unknown> = {
     '../db': { db }, '../normalBillingVisibility': visibility, '../billingReports.ts': reports,
-    '../invoicePaymentTerms':terms,
+    '../invoicePaymentTerms':terms, '../../../src/shared/invoicePaymentTerms.ts':sharedTerms,
     '../billingIssuers': issuers, '../creditNotes': credits, '../businessValidation': validation,
     '../../integrations/vrBakerEntities': resolvedEntities, '../entitySync': entities, '../legacyEntityRepair': legacy, './billingTransactions': {},
   };
@@ -278,4 +279,39 @@ test('customer debt reconciles current balances for the selected issue period ac
     for (const n of [7,8]) assert.equal(Math.round(Number(summary.getCell(n,3).value)*100), totals.get(summary.getCell(n,1).text));
     assert.deepEqual([summary.getCell('B9').value, summary.getCell('C9').value], [3,210.12]);
   } finally { db.close(); }
+});
+
+test('one invoice page uses bounded reads and preserves weekly reissue terms and credits',()=>{
+ let reads=0;
+ const {db,repo}=fixture(sql=>{if(/^(SELECT|WITH)/i.test(sql.trim())) reads++;});
+ try {
+  visibility.replaceNormalBillingVisibility(db,[2]);
+  db.exec(`INSERT INTO invoice_import_batches(invoice_id,store_external_id,period_start,period_end,source_fingerprint)
+    VALUES(1,'fixture','2026-09-14','2026-09-20','fixture');
+    WITH RECURSIVE n(x) AS (VALUES(3) UNION ALL SELECT x+1 FROM n WHERE x<51)
+    INSERT INTO invoices(id,store_id,invoice_number,invoice_date,total_amount,paid_amount,status)
+      SELECT x,1,'F-'||x,'2026-09-21',35,0,'unpaid' FROM n;
+    INSERT INTO invoice_replacements(cancelled_invoice_id,replacement_invoice_id) VALUES(1,3),(3,4)`);
+  const before=db.prepare('SELECT total_changes() n').get();
+  reads=0;
+  const page=repo.getInvoicePage({});
+  const pageReads=reads;
+  reads=0;
+  const full=repo.getInvoicesByDateRange();
+  console.log('SQL: invoices page / full',pageReads,reads);
+  assert.equal(page.rows.length,50);
+  assert.equal(full.length,50);
+  assert.equal(page.rows.find((r:any)=>r.id===4).due_date,'2026-09-24');
+  for(const row of page.rows){
+   const detail=repo.getInvoiceById(row.id);
+   const listed=full.find((r:any)=>r.id===row.id);
+   for(const field of ['due_basis','due_date','period_start','period_end','outstanding','creditedAmount','netAmount','appliedCredit']){
+    assert.equal(row[field],detail[field],field);
+    assert.equal(listed[field],detail[field],field);
+   }
+   assert.deepEqual(listed.items,detail.items);
+  }
+  assert.deepEqual(db.prepare('SELECT total_changes() n').get(),before);
+  assert.ok(pageReads<=15);
+ } finally {db.close();}
 });

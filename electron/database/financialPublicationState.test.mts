@@ -7,8 +7,8 @@ import {installEntitySyncState} from './entitySync.ts';
 import {ensureBillingIssuerSchema} from './billingIssuers.ts';
 import {ensureCreditNoteSchema} from './creditNotes.ts';
 import {installNormalBillingVisibility,replaceNormalBillingVisibility} from './normalBillingVisibility.ts';
-import {financialPublicationQueue,pendingFinancialCompanyCount,publicationRetryDelay,savePublicationMetadata} from './financialPublicationState.ts';
-function fixture(){const db=new Database(':memory:');db.pragma('foreign_keys=ON');db.exec(initialSchema);ensureBillingIssuerSchema(db);ensureCreditNoteSchema(db);installBillingPublication(db);installEntitySyncState(db);installNormalBillingVisibility(db);
+import {lastFinancialConfirmation,financialPublicationQueue,pendingFinancialCompanyCount,publicationRetryDelay,savePublicationMetadata} from './financialPublicationState.ts';
+function fixture(verbose?: (sql:string)=>void){const db=new Database(':memory:',verbose?{verbose}:{});db.pragma('foreign_keys=ON');db.exec(initialSchema);ensureBillingIssuerSchema(db);ensureCreditNoteSchema(db);installBillingPublication(db);installEntitySyncState(db);installNormalBillingVisibility(db);
  db.exec("INSERT INTO clients(id,name) VALUES(1,'Client'); INSERT INTO companies(id,client_id,name,supabase_company_id) VALUES(1,1,'Magazine neasociate','vrbaker-unassigned-company'); INSERT INTO stores(id,company_id,name,supabase_store_id) VALUES(1,1,'Magazin test','22222222-2222-4222-8222-222222222222');");replaceNormalBillingVisibility(db,[]);return db;}
 test('empty technical shell is omitted without acknowledging or changing any financial row',()=>{const db=fixture();try{
  const before=JSON.stringify(db.prepare('SELECT * FROM billing_publication_queue').all());assert.equal(financialPublicationQueue(db).length,0);assert.equal(pendingFinancialCompanyCount(db),0);assert.equal(JSON.stringify(db.prepare('SELECT * FROM billing_publication_queue').all()),before);
@@ -43,4 +43,34 @@ test('idle polling skips legacy company scans and immediately sees a new financi
     assert.equal(financialPublicationQueue(db)[0].state,'association_required');
     assert.equal(queries.some(sql=>sql.includes("LIKE 'virtual_%'")),true);
   } finally {db.close();}
+});
+
+test('bounded publication reads keep hidden companies out of confirmation and queue data',()=>{
+ let reads=0;
+ const db=fixture(sql=>{if(/^(SELECT|WITH)/i.test(sql.trim())) reads++;});
+ try {
+  db.exec("UPDATE companies SET supabase_company_id='11111111-1111-4111-8111-111111111111'");
+  const add=db.prepare('INSERT INTO companies(id,client_id,name,supabase_company_id) VALUES(?,1,?,?)');
+  for(let id=2;id<=101;id++) add.run(id,'Company '+id,'12345678-aaaa-aaaa-aaaa-'+String(id).padStart(12,'0'));
+  replaceNormalBillingVisibility(db,[101]);
+  savePublicationMetadata(db,101,{lastConfirmedAt:999});
+  savePublicationMetadata(db,50,{lastConfirmedAt:123,rateLimitUntil:500});
+  db.exec("INSERT INTO app_settings(key,value) VALUES('billing_publication_state:5','invalid')");
+  reads=0;
+  const queue=financialPublicationQueue(db,1);
+  const queued=reads;
+  reads=0;
+  assert.equal(lastFinancialConfirmation(db),123);
+  console.log('SQL: financial queue / confirmations',queued,reads);
+  assert.equal(queue.length,100);
+  assert.equal(queue[49].nextAttemptAt,500);
+  assert.equal(queue[4].lastConfirmedAt,null);
+  assert.ok(queued<=12 && reads<=3);
+  db.exec("UPDATE companies SET supabase_company_id=upper((SELECT supabase_company_id FROM companies WHERE id=50)) WHERE id=101");
+  const duplicate=financialPublicationQueue(db,1);
+  assert.equal(duplicate[49].state,'association_required');
+  assert.match(duplicate[49].reason!,/duplicată/);
+  assert.equal(duplicate.some(entry=>entry.company_id===101),false);
+  assert.equal('metadata' in duplicate[49],false);
+ } finally {db.close();}
 });

@@ -9,37 +9,57 @@ async function loadPastryReport(day:string):Promise<OfficeSnapshot>{
  if(writer){
   let syncIssue='';
   try{await flushPastrySales()}catch{syncIssue='O mișcare de stoc așteaptă sincronizarea. Verifică soldul și conexiunea.'}
+  if(connection!==db||!connection.open||getDeviceRole()!=='writer')throw Error('Calculatorul sau baza s-a schimbat.');
   let report:PastryReport|undefined;
   try{report=await createVrBakerClient().request<PastryReport>('pastry.report',day?{day}:{})}
   catch(error){
    if(!connection.prepare('SELECT 1 FROM pastry_daily_cache WHERE day=? OR ?=\'\' LIMIT 1').get(day,day))throw error;
   }
-  if(connection!==db||getDeviceRole()!=='writer')throw Error('Calculatorul sau baza s-a schimbat.');
+  if(connection!==db||!connection.open||getDeviceRole()!=='writer')throw Error('Calculatorul sau baza s-a schimbat.');
   if(report){
    const snapshot=report,updated=new Date().toISOString();
    connection.transaction(()=>{
     if(snapshot.factors){
-      connection.prepare('DELETE FROM pastry_weighted_skus').run();
+      const skus=new Set(Object.keys(snapshot.factors));
+      const existing=connection.prepare('SELECT sku FROM pastry_weighted_skus').all() as {sku:string}[];
+      const remove=connection.prepare('DELETE FROM pastry_weighted_skus WHERE sku=?');
+      for(const {sku} of existing) if(!skus.delete(sku))remove.run(sku);
       const insert=connection.prepare('INSERT INTO pastry_weighted_skus VALUES(?)');
-      for(const sku of Object.keys(snapshot.factors))insert.run(sku);
+      for(const sku of skus)insert.run(sku);
     }
     if(snapshot.aliases){
-     connection.prepare('DELETE FROM pastry_sku_stock').run();
-     const alias=connection.prepare('INSERT INTO pastry_sku_stock VALUES(?,?)');
-     for(const [sku,product] of Object.entries(snapshot.saleAliases??snapshot.aliases))alias.run(sku,product);
+      const aliases=new Map(Object.entries(snapshot.saleAliases??snapshot.aliases));
+      const existing=connection.prepare('SELECT sku,product FROM pastry_sku_stock').all() as {sku:string;product:string}[];
+      const remove=connection.prepare('DELETE FROM pastry_sku_stock WHERE sku=?');
+      for(const {sku,product} of existing){
+        if(!aliases.has(sku))remove.run(sku);
+        else if(aliases.get(sku)===product)aliases.delete(sku);
+      }
+      const save=connection.prepare('INSERT INTO pastry_sku_stock VALUES(?,?) ON CONFLICT(sku) DO UPDATE SET product=excluded.product');
+      for(const [sku,product] of aliases)save.run(sku,product);
     }
-    const match=connection.prepare('SELECT current_stock,production_unit FROM finished_products WHERE external_product_id=? AND is_active=1');
-    const write=connection.prepare('UPDATE finished_products SET current_stock=? WHERE external_product_id=? AND current_stock<>? AND is_active=1');
+    // Read one transaction-local snapshot. Ambiguous active mappings remain untouched.
+    type LocalStock={id:number; external_product_id:string; current_stock:number; production_unit:string};
+    const rows=connection.prepare(`SELECT id,external_product_id,current_stock,production_unit FROM finished_products
+      WHERE is_active=1 AND external_product_id IS NOT NULL GROUP BY external_product_id HAVING COUNT(*)=1`).all() as LocalStock[];
+    const local=new Map(rows.map(row=>[row.external_product_id,row]));
+    const pending=new Set(connection.prepare('SELECT DISTINCT product FROM pastry_cash_events WHERE sent=0').pluck().all());
+    const managed=new Set(connection.prepare('SELECT external_id FROM pastry_managed_products').pluck().all());
+    const manage=connection.prepare('INSERT OR IGNORE INTO pastry_managed_products VALUES (?)');
+    const write=connection.prepare('UPDATE finished_products SET current_stock=? WHERE id=? AND current_stock<>? AND is_active=1');
     for(const product of snapshot.products){
-     const rows=match.all(product.id) as {current_stock:number;production_unit:string}[];
-     if(rows.length!==1)continue;
-     product.unit=rows[0].production_unit;
-     if(product.unit.trim().toLowerCase()!==product.stockUnit.trim().toLowerCase())continue;
-     product.localStock=rows[0].current_stock;
-     if(product.shelf!=null){
-      if(!connection.prepare('SELECT 1 FROM pastry_cash_events WHERE product=? AND sent=0 LIMIT 1').get(product.id))write.run(product.shelf,product.id,product.shelf);
-      connection.prepare('INSERT OR IGNORE INTO pastry_managed_products VALUES (?)').run(product.id);
-     }
+      const row=local.get(product.id);
+      if(!row)continue;
+      product.unit=row.production_unit;
+      if(product.unit.trim().toLowerCase()!==product.stockUnit.trim().toLowerCase())continue;
+      product.localStock=row.current_stock;
+      if(product.shelf!=null){
+        if(row.current_stock!==product.shelf && !pending.has(product.id)){
+          write.run(product.shelf,row.id,product.shelf);
+          row.current_stock=product.shelf;
+        }
+        if(!managed.has(product.id)){manage.run(product.id);managed.add(product.id);}
+      }
     }
     connection.prepare('INSERT OR REPLACE INTO pastry_daily_cache VALUES(?,?,?)').run(snapshot.day,JSON.stringify(snapshot),updated);
    })();
@@ -70,6 +90,7 @@ export function flushPastrySales():Promise<void>{
    const row=connection.prepare('SELECT request,kind,product,qty,ref FROM pastry_cash_events WHERE sent=0 ORDER BY seq LIMIT 1').get() as {request:string;kind:string;product:string;qty:number;ref:string|null}|undefined;
    if(!row)return;
    await createVrBakerClient().request('pastry.post',row,row.request);
+   if(connection!==db||!connection.open||getDeviceRole()!=='writer')return;
    connection.prepare('UPDATE pastry_cash_events SET sent=1 WHERE request=?').run(row.request);
   }
  })().finally(()=>{flushing=undefined});

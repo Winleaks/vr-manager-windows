@@ -1,5 +1,6 @@
 import { resolveVrBakerEntities } from '../../integrations/vrBakerEntities';
 import { db } from '../db';
+import { invoicePaymentTerms } from '../../../src/shared/invoicePaymentTerms.ts';
 import { readInvoicePaymentTerms } from '../invoicePaymentTerms';
 import { normalBillingReadDatabase } from '../normalBillingVisibility';
 const normalRead = () => normalBillingReadDatabase(db);
@@ -356,12 +357,7 @@ export function getCompanyProfileDetails(companyId: number) {
     `).all(...storeIds) as any[];
 
     const financialsById = getInvoiceFinancialsBatch(db, invoices.map(inv=>inv.id));
-    const itemsByInvoice = new Map<number,any[]>();
-    for(let offset=0;offset<invoices.length;offset+=500){
-      const ids=invoices.slice(offset,offset+500).map(inv=>inv.id);
-      const rows=db.prepare(`SELECT * FROM invoice_items WHERE invoice_id IN (${ids.map(()=>'?').join(',')}) ORDER BY CASE WHEN product_order IS NULL THEN 1 ELSE 0 END,product_order,id`).all(...ids) as any[];
-      for(const item of rows){const list=itemsByInvoice.get(item.invoice_id)||[];list.push(item);itemsByInvoice.set(item.invoice_id,list);}
-    }
+    const itemsByInvoice = invoiceItemsBatch(db, invoices.map(inv=>inv.id));
     invoices = invoices.map(inv => {
       const items = itemsByInvoice.get(inv.id)||[];
       const financials = financialsById.get(inv.id)!;
@@ -510,16 +506,50 @@ export function changeInvoiceIssuer(input: InvoiceIssuerChangeInput) {
   return { ...result, invoice: getInvoiceById(result.invoiceId) };
 }
 
-function hydrateInvoice(inv: any) {
-  const items = db.prepare(`
-    SELECT * FROM invoice_items WHERE invoice_id = ?
-    ORDER BY CASE WHEN product_order IS NULL THEN 1 ELSE 0 END, product_order, id
-  `).all(inv.id) as any[];
+function invoiceItemsBatch(reader: typeof db, ids: number[]) {
+  const result = new Map<number, any[]>();
+  for (let offset=0; offset<ids.length; offset+=500) {
+    const batch=ids.slice(offset,offset+500);
+    const items=reader.prepare(`SELECT * FROM invoice_items WHERE invoice_id IN (${batch.map(()=>'?').join(',')})
+      ORDER BY CASE WHEN product_order IS NULL THEN 1 ELSE 0 END,product_order,id`).all(...batch) as any[];
+    for (const item of items) {
+      const list=result.get(item.invoice_id) ?? [];
+      list.push(item);
+      result.set(item.invoice_id,list);
+    }
+  }
+  return result;
+}
+
+// Only pass invoice rows selected by the normal-register projection. Follow
+// replacements exactly as readInvoicePaymentTerms does for a single invoice.
+function invoiceListDetails(rows: {id:number; invoice_date:string}[]) {
+  const ids=rows.map(row=>row.id);
+  const financials=getInvoiceFinancialsBatch(db,ids);
+  type Period = { root:number; period_start:string; period_end:string };
+  const periods=new Map<number,Period>();
+  for (let offset=0;offset<ids.length;offset+=500) {
+    const batch=ids.slice(offset,offset+500);
+    const found=db.prepare(`WITH RECURSIVE lineage(root,id) AS (
+      SELECT id,id FROM invoices WHERE id IN (${batch.map(()=>'?').join(',')})
+      UNION SELECT l.root,r.cancelled_invoice_id FROM invoice_replacements r JOIN lineage l ON r.replacement_invoice_id=l.id
+    ) SELECT l.root,b.period_start,b.period_end FROM lineage l JOIN invoice_import_batches b ON b.invoice_id=l.id
+      ORDER BY b.id DESC`).all(...batch) as Period[];
+    for(const row of found) if(!periods.has(row.root)) periods.set(row.root,row);
+  }
+  return (row: {id:number; invoice_date:string}) => {
+    const period=periods.get(row.id);
+    const amounts=financials.get(row.id);
+    if (!amounts) throw Error('Factura nu există.');
+    return { ...invoicePaymentTerms(row.invoice_date,period?.period_start,period?.period_end,!!period), ...amounts };
+  };
+}
+
+function hydrateInvoice(inv: any, items = invoiceItemsBatch(db,[inv.id]).get(inv.id) ?? [],
+  details = { ...readInvoicePaymentTerms(db,inv.id,inv.invoice_date), ...getInvoiceFinancials(db,inv.id) }) {
   return {
     ...inv,
-    // inv was already selected through the authorized normal-register projection.
-    ...readInvoicePaymentTerms(db,inv.id,inv.invoice_date),
-    ...getInvoiceFinancials(db, inv.id),
+    ...details,
     issuer_settings: invoiceSettingsFromIdentity(inv),
     items: items.map(item => ({
       id: item.id,
@@ -585,15 +615,16 @@ export function getInvoicePage(input: unknown) {
     const currentPage = Math.min(Number(page), Math.max(1, Math.ceil(total / 50)));
     const ids = connection.prepare('SELECT i.id'+from+filter+' ORDER BY i.invoice_date DESC, ii.sequence_number DESC, i.id DESC LIMIT 50 OFFSET ?').all(...params, (currentPage-1)*50) as {id:number}[];
     const rows = ids.length ? connection.prepare(invoiceSelect+` WHERE i.id IN (${ids.map(()=>'?').join(',')}) ORDER BY i.invoice_date DESC, ii.sequence_number DESC, i.id DESC`).all(...ids.map(row=>row.id)) as any[] : [];
+    const details=invoiceListDetails(rows);
     return { page: currentPage, pageSize: 50, total, rows: rows.map(inv => {
       const { issuer_snapshot_json: _snapshot, ...summary } = inv;
-      return { ...summary, ...readInvoicePaymentTerms(db, inv.id, inv.invoice_date), ...getInvoiceFinancials(db, inv.id) };
+      return { ...summary, ...details(inv) };
     }) };
   })();
 }
 
 export function getInvoicesByDateRange(startDate?: string, endDate?: string, issuerId?: number) {
-  const db = normalRead();
+  const reader = normalRead();
   let query = invoiceSelect;
   const params: any[] = [];
   const conditions: string[] = [];
@@ -608,9 +639,11 @@ export function getInvoicesByDateRange(startDate?: string, endDate?: string, iss
   if (conditions.length) query += ` WHERE ${conditions.join(' AND ')}`;
   query += ` ORDER BY i.invoice_date DESC, ii.sequence_number DESC, i.id DESC`;
 
-  const invoices = db.prepare(query).all(...params) as any[];
+  const invoices = reader.prepare(query).all(...params) as any[];
 
-  return invoices.map(hydrateInvoice);
+  const details=invoiceListDetails(invoices);
+  const items=invoiceItemsBatch(db,invoices.map(inv=>inv.id));
+  return invoices.map(inv=>hydrateInvoice(inv,items.get(inv.id) ?? [],details(inv)));
 }
 
 export function updateInvoiceWithItems(

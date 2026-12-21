@@ -366,11 +366,12 @@ export function registerBillingHandlers() {
   handleTrustedIpc('billing:publicationStatus', () => {
     const db = normalBillingReadDatabase(dbForVisibility());
     const pending = financialPublicationQueue(dbForVisibility());
+    const protectedStatus = protectedFinancialPublicationStatus();
     return {
     publishing:isBillingPublishing(),
     writer:getDeviceRole()==='writer',
-    protectedPending:hasPendingProtectedFinancialPublication(),
-    protectedStatus:protectedFinancialPublicationStatus(),
+    protectedPending:protectedStatus.pending,
+    protectedStatus,
     lastConfirmedAt:lastFinancialConfirmation(dbForVisibility()),
     identity:db.prepare('SELECT source_id FROM billing_publication_identity WHERE id=1').get(),
     pending,
