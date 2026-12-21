@@ -4,7 +4,7 @@ import { readRevision } from '../readRevision.ts';
 import { invoicePaymentTerms } from '../../../src/shared/invoicePaymentTerms.ts';
 import { readInvoicePaymentTerms } from '../invoicePaymentTerms';
 import { normalBillingReadDatabase } from '../normalBillingVisibility';
-const normalRead = () => normalBillingReadDatabase(db);
+const normalRead = (companyId?: number) => normalBillingReadDatabase(db, companyId);
 function assertVisible(table: 'companies' | 'stores' | 'clients' | 'invoices' | 'invoice_items' | 'payments' | 'credit_notes' | 'invoice_credit_applications', id: number) {
   requirePositiveInteger(id, 'Înregistrarea');
   if (!normalRead().prepare(`SELECT 1 FROM ${table} WHERE id=?`).get(id)) throw Error('Înregistrarea nu este disponibilă în facturarea normală.');
@@ -356,7 +356,8 @@ function currentListAmounts() {
 }
 
 export function getCompanyProfileDetails(companyId: number) {
-  const db = normalRead();
+  requirePositiveInteger(companyId, 'Compania');
+  const db = normalRead(companyId);
   const company = db.prepare(`
     SELECT c.*, bi.legal_name AS issuer_name, bi.code AS issuer_code, bi.color AS issuer_color
     FROM companies c LEFT JOIN billing_issuers bi ON bi.id = c.issuer_id WHERE c.id = ?

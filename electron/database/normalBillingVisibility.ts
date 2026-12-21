@@ -37,14 +37,24 @@ export function assertNormalBillingVisibilityReady(db: Database.Database) {
 // A read-only projection: every nested query and aggregate sees the same scope.
 // No TEMP views, connection mutation or historical row updates. Internal writes
 // and protected assignment management keep the authoritative raw connection.
-const scope = `visible_invoice_ids AS (
+// Restrict the two root sets before SQLite materializes them for the nested
+// invoice, payment and credit queries. All access predicates remain mandatory.
+function billingScope(companyId?: number) {
+  // Only a positive integer literal may enter this SQL prefix. The calling
+  // queries keep their own positional bindings.
+  if (companyId !== undefined && (!Number.isSafeInteger(companyId) || companyId <= 0)) {
+    throw Error('Identificatorul companiei este invalid.');
+  }
+  const storeFilter = companyId === undefined ? '' : `s.company_id=${companyId} AND `;
+  const companyFilter = companyId === undefined ? '' : `c.id=${companyId} AND `;
+  return `visible_invoice_ids AS (
   SELECT i.id FROM main.invoices i JOIN main.stores s ON s.id=i.store_id
-  WHERE NOT EXISTS(SELECT 1 FROM main.invoice_handoffs h WHERE h.invoice_id=i.id AND h.state='prepared')
+  WHERE ${storeFilter}NOT EXISTS(SELECT 1 FROM main.invoice_handoffs h WHERE h.invoice_id=i.id AND h.state='prepared')
   AND (NOT EXISTS(SELECT 1 FROM main.normal_billing_visibility v WHERE v.company_id=s.company_id AND v.hidden=1)
     OR EXISTS(SELECT 1 FROM main.invoice_handoffs h WHERE h.invoice_id=i.id AND h.state='ready'))),
-  companies AS (SELECT c.* FROM main.companies c WHERE NOT EXISTS
+  companies AS (SELECT c.* FROM main.companies c WHERE ${companyFilter}(NOT EXISTS
     (SELECT 1 FROM main.normal_billing_visibility v WHERE v.company_id=c.id AND v.hidden=1)
-    OR EXISTS(SELECT 1 FROM main.invoices i JOIN main.stores s ON s.id=i.store_id WHERE s.company_id=c.id AND i.id IN (SELECT id FROM visible_invoice_ids))),
+    OR EXISTS(SELECT 1 FROM main.invoices i JOIN main.stores s ON s.id=i.store_id WHERE s.company_id=c.id AND i.id IN (SELECT id FROM visible_invoice_ids)))),
   clients AS (SELECT cl.* FROM main.clients cl WHERE NOT EXISTS(SELECT 1 FROM main.companies c WHERE c.client_id=cl.id)
     OR EXISTS(SELECT 1 FROM companies c WHERE c.client_id=cl.id)),
   stores AS (SELECT s.* FROM main.stores s WHERE s.company_id IN (SELECT id FROM companies)
@@ -65,8 +75,10 @@ const scope = `visible_invoice_ids AS (
   document_sync_queue AS (SELECT * FROM main.document_sync_queue WHERE
     (kind='invoice' AND document_id IN (SELECT id FROM invoices)) OR
     (kind='credit_note' AND document_id IN (SELECT id FROM credit_notes)))`;
+}
 
-export function normalBillingReadDatabase(db: Database.Database): Database.Database {
+export function normalBillingReadDatabase(db: Database.Database, companyId?: number): Database.Database {
+  const scope = billingScope(companyId);
   return { prepare(sql: string) {
     assertNormalBillingVisibilityReady(db);
     if (!/^\s*SELECT\b/i.test(sql)) throw Error('Proiecția facturării acceptă numai citiri SELECT.');

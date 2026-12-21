@@ -1,10 +1,15 @@
 'use strict';
 
 // Only the runtime compatibility ID uses these exact 0.1.166 equivalents.
-// Keys are the reviewed lint-only revisions, values the matching original
+// Keys are reviewed schema-compatible revisions, values the matching original
 // revisions (LF and CRLF checkouts respectively). Never use for asset integrity.
 // Any other edit uses its own digest and triggers the standard runtime check.
 const equivalents = {
+  // 0.1.170 schema and migrations unchanged. Only the read projection is scoped.
+  'electron/database/normalBillingVisibility.ts': {
+    'ad61eac13573f715bf0ba725c8e72086a3d82623e2117cc180011a5766e668fd': 'fd8cfd9485faa1e737de3e241da07eb4889ebef9074e1cba9d18ede6708356b7',
+    '53e93521041b0a5157ba9199d9692a201e446cc9c2a78c364425277f4230423d': '961e523ce2c463a1da3d11c748b14180507207c8fe7d7d16d4f93ad24ef39473'
+  },
   'electron/database/db.ts': {
     'fcc77283abb84e8d9c3fa4ffdbf0a607e056473849edce1772b7e55427918567': '8b29753429eef03695a986f59cab9e836339cf04ad552fffff2578078aa422fb',
     'ab7e58260944e3bc3d31d0061ad725b4e56b2c12dd7e2c807e0c2037d0aa6ea7': 'e1be3771149f75dbdf165cbdc2e3e13b4ad1b70c90232b1b619480f41dd46d57'

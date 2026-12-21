@@ -533,3 +533,76 @@ test('protected company directory keeps routing and store details without aggreg
     assert.equal(repo.getCompanyProfileDetails(2), null);
   } finally { db.close(); }
 });
+
+test('profile limits the root invoice set before aggregation and preserves handoff visibility', () => {
+  const {db,repo} = fixture();
+  try {
+    visibility.replaceNormalBillingVisibility(db, [2]);
+    db.exec(`INSERT INTO invoices(id,store_id,invoice_number,invoice_date,total_amount,paid_amount,status)
+      VALUES(3,2,'HANDOFF-3','2026-09-21',41.25,0,'unpaid'),(4,1,'HANDOFF-4','2026-09-21',5,0,'unpaid');
+      INSERT INTO invoice_handoffs(operation_id,invoice_id,payload_hash,state)
+      VALUES('received',3,'test','ready'),('pending',4,'test','prepared');`);
+    const ids = (companyId?: number) => visibility.normalBillingReadDatabase(db,companyId)
+      .prepare('SELECT id FROM visible_invoice_ids ORDER BY id').pluck().all();
+    assert.deepEqual(ids(), [1,3]);
+    assert.deepEqual(ids(1), [1]);
+    assert.deepEqual(ids(2), [3]);
+    assert.deepEqual(ids(999), []);
+    for (const invalid of [0, -1, 1.1, NaN, Number.MAX_SAFE_INTEGER+1, '1 OR 1=1', null]) {
+      assert.throws(() => repo.getCompanyProfileDetails(invalid));
+      assert.throws(() => visibility.normalBillingReadDatabase(db, invalid as number));
+    }
+    const before = db.prepare('SELECT total_changes()').pluck().get();
+    const listed = repo.getAllCompaniesAndStores();
+    for (const [id, amount] of [[1,70],[2,41.25]]) {
+      const profile = repo.getCompanyProfileDetails(id);
+      assert.equal(profile.stats.totalUnpaid, amount);
+      assert.equal(listed.find((row:any)=>row.id===id).unpaidTotal,amount);
+      assert.deepEqual(Array.from(profile.invoices,(row:any)=>row.id),ids(id));
+    }
+    assert.equal(repo.getCompanyProfileDetails(2).payments.length,0);
+    assert.equal(db.prepare('SELECT total_changes()').pluck().get(), before);
+    visibility.invalidateNormalBillingVisibility(db);
+    assert.throws(()=>repo.getCompanyProfileDetails(1),/Vizibilitatea/);
+  } finally {db.close();}
+});
+
+test('profile IPC uses SQLite offline when visibility is verified and never skips an invalidated scope', async () => {
+  const { db,repo }=fixture();
+  try {
+    let role='writer', driveChecks=0;
+    const service=ts.createSourceFile('service.ts',readFileSync(new URL('../protectedRegistry/service.ts',import.meta.url),'utf8'),ts.ScriptTarget.Latest,true);
+    const guard=service.statements.find(node=>ts.isFunctionDeclaration(node) && node.name?.text==='ensureNormalBillingVisibility')!;
+    const options={compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}};
+    const guards:any={};
+    runInNewContext(ts.transpileModule(guard.getText(service), options).outputText, {
+      exports:guards, db, ...visibility, getDeviceRole:()=>role,
+      withRegistryRoutingLock:(work:()=>Promise<void>)=>work(),
+      loadProtectedRoutingPolicy:async()=>{driveChecks++; throw Error('Drive offline');},
+    });
+    const handlers=new Map<string, (...args:any[])=>Promise<any>>();
+    const imports:Record<string,unknown>={
+      './trustedHandler':{handleTrustedIpc:(channel:string,handler:any)=>handlers.set(channel,handler)},
+      '../database/repositories/billingRepo':repo,
+      '../protectedRegistry/service':guards,
+      '../database/db':{db},
+      '../database/normalBillingVisibility':visibility,
+    };
+    const ipc:any={};
+    const source=readFileSync(new URL('../ipc/billingHandlers.ts',import.meta.url),'utf8');
+    runInNewContext(ts.transpileModule(source,options).outputText,{exports:ipc,require:(name:string)=>imports[name]??{}});
+    ipc.registerBillingHandlers();
+    const read=(id:number)=>handlers.get('billing:getCompanyProfile')!({},id);
+    visibility.replaceNormalBillingVisibility(db,[2]);
+    for (role of ['writer','viewer']) {
+      assert.equal((await read(1)).stats.totalUnpaid,70);
+      assert.equal(await read(2),null);
+    }
+    visibility.invalidateNormalBillingVisibility(db);
+    await assert.rejects(read(1),/Vizibilitatea/);
+    assert.equal(driveChecks,0);
+    role='writer';
+    await assert.rejects(read(1),/Drive offline/);
+    assert.equal(driveChecks,1);
+  } finally {db.close();}
+});

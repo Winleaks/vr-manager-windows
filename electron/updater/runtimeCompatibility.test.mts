@@ -70,3 +70,17 @@ test('0.1.170 requires the compatible 0.1.169 channel and cannot fall back to a 
     assert.throws(() => mode('0.1.170', 'installed', invalid), /requires the compatible signed 0\.1\.169/);
   }
 });
+
+test('only the reviewed profile query retains the installed visibility schema identity', () => {
+  const file = 'electron/database/normalBillingVisibility.ts';
+  const source = readFileSync(new URL('../../' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  const schema = source.slice(0, source.indexOf('// A read-only projection'));
+  assert.equal(hash(schema), 'a42316cc47194697f102eaa29ffb8e02ae60793968a5406b31fbaa30aeded81b');
+  for (const [eol, expected] of [['\n', 'fd8cfd9485faa1e737de3e241da07eb4889ebef9074e1cba9d18ede6708356b7'],
+    ['\r\n', '961e523ce2c463a1da3d11c748b14180507207c8fe7d7d16d4f93ad24ef39473']]) {
+    const bytes = source.replaceAll('\n', eol);
+    assert.equal(compatibilityIdForFile(file, hash(bytes)), expected);
+    const changed = hash(bytes.replace('hidden INTEGER', 'hidden TEXT'));
+    assert.equal(compatibilityIdForFile(file, changed), changed);
+  }
+});
