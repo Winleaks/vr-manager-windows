@@ -1054,9 +1054,10 @@ export async function setProtectedRegistryAssignment(webContentsId: number, comp
 export async function ensureNormalBillingVisibility() {
   if (normalBillingVisibilityReady(db)) return;
   if (getDeviceRole() !== 'writer') { assertNormalBillingVisibilityReady(db); return; }
+  const connection = db;
   return withRegistryRoutingLock(async () => {
-    if (normalBillingVisibilityReady(db)) return;
-    const connection = db;
+    if (connection !== db || getDeviceRole() !== 'writer') throw Error('Baza de date sau rolul s-a schimbat. Reia verificarea facturării.');
+    if (normalBillingVisibilityReady(connection)) return;
     const policy = await loadProtectedRoutingPolicy();
     if (connection !== db || getDeviceRole() !== 'writer') throw Error('Baza de date sau rolul s-a schimbat. Reia verificarea facturării.');
     const companies = db.prepare('SELECT id,supabase_company_id FROM companies').all() as Array<{ id: number; supabase_company_id: string | null }>;

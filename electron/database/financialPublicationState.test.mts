@@ -27,3 +27,20 @@ test('durable blocked revision wakes after changes; transient state retains conf
  db.exec('UPDATE billing_publication_queue SET revision=revision+1,last_error=\'offline\',retry_at=150');const next=financialPublicationQueue(db,100)[0];assert.equal(next.state,'temporary_error');assert.equal(next.lastConfirmedAt,123);assert.equal(next.nextAttemptAt,999999);
  assert.equal(publicationRetryDelay(0),2000);assert.equal(publicationRetryDelay(3),30000);assert.equal(publicationRetryDelay(100),60000);assert.equal(publicationRetryDelay(0,600000),600000);
 }finally{db.close();}});
+
+test('idle polling skips legacy company scans and immediately sees a new financial revision',()=>{
+  const db=fixture();
+  try {
+    db.exec('UPDATE billing_publication_queue SET published_revision=revision');
+    const prepare=db.prepare.bind(db);
+    const queries:string[]=[];
+    db.prepare=((sql:string)=>{queries.push(sql);return prepare(sql)}) as typeof db.prepare;
+    const unchanged=prepare('SELECT total_changes() n').get();
+    assert.deepEqual(financialPublicationQueue(db),[]);
+    assert.equal(queries.some(sql=>sql.includes("LIKE 'virtual_%'")),false);
+    assert.deepEqual(prepare('SELECT total_changes() n').get(),unchanged);
+    db.exec('UPDATE billing_publication_queue SET revision=revision+1, published_revision=1');
+    assert.equal(financialPublicationQueue(db)[0].state,'association_required');
+    assert.equal(queries.some(sql=>sql.includes("LIKE 'virtual_%'")),true);
+  } finally {db.close();}
+});

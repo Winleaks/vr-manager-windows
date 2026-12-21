@@ -155,15 +155,23 @@ test('a correction arriving after the cash sync snapshot is sent once and only c
 });
 
 test('sync overview retains independent errors, pending states and role boundaries', async () => {
-  const handlers = new Map<string, () => Promise<any>>();
-  const database = { db: {} };
+  const handlers = new Map<string, (event:unknown) => Promise<any>>();
+  const database = { db: {open:true} };
+  let release!:()=>void, verifications=0;
+  const signals:string[]=[];
+  const sender={send:(name:string)=>signals.push(name),isDestroyed:()=>false};
   let role = 'writer', visibility = true, documentFailure = false, queueReads = 0;
   const imports: Record<string,unknown> = {
     '../database/db': database,
+    '../database/normalBillingVisibility': {normalBillingVisibilityReady:()=>visibility},
     '../device/deviceRole': {getDeviceRole:()=>role},
     './trustedHandler': {handleTrustedIpc:(name:string, handler:()=>Promise<any>)=>handlers.set(name,handler)},
     '../protectedRegistry/service': {
-      ensureNormalBillingVisibility:async()=>{if(!visibility) throw Error('unverified');},
+      ensureNormalBillingVisibility:async()=>{
+        verifications++;
+        await new Promise<void>(resolve=>{release=resolve;});
+        if(!visibility) throw Error('offline');
+      },
       hasPendingProtectedFinancialPublication:()=>true, isProtectedBillingPublishing:()=>true,
     },
     '../integrations/billingPublisher': {isBillingPublishing:()=>false},
@@ -173,7 +181,7 @@ test('sync overview retains independent errors, pending states and role boundari
     }},
     '../integrations/documentSync': {getDocumentSyncStatus:()=>{
       if(documentFailure) throw Error('offline');
-      return {verificationPending:!visibility};
+      return {verificationPending:!visibility,canRetry:role==='writer'};
     }},
   };
   const code = ts.transpileModule(readFileSync(new URL('../ipc/billingHandlers.ts',import.meta.url),'utf8'),
@@ -181,7 +189,7 @@ test('sync overview retains independent errors, pending states and role boundari
   const api:any = {};
   runInNewContext(code,{exports:api,require:(name:string)=>imports[name]??{}});
   api.registerBillingHandlers();
-  const read=handlers.get('billing:syncOverview')!;
+  const read=()=>handlers.get('billing:syncOverview')!({sender});
   assert.equal(isChannelAllowedForRole('viewer','billing:syncOverview'),true);
   for(const channel of ['billing:publishNow','system:retryDocumentSync']) assert.equal(isChannelAllowedForRole('viewer',channel),false);
   const first=await read();
@@ -192,17 +200,36 @@ test('sync overview retains independent errors, pending states and role boundari
   assert.equal(unverified.financial,null);
   assert.equal(unverified.documents.verificationPending,true);
   assert.equal(queueReads,1);
+  await read();
+  assert.equal(verifications,1,'slow Drive verification is shared across polls');
+  const finish=async()=>{release(); await new Promise(resolve=>setImmediate(resolve));};
+  await finish();
+  assert.equal(signals.length,0,'offline verification must not trigger a retry loop');
+  await read();
+  assert.equal(verifications,2);
   visibility=true;
+  await finish();
+  assert.deepEqual(signals,['billing-visibility-ready']);
   documentFailure=true;
   const partial=await read();
   assert.equal(partial.financial.pending,3);
   assert.equal(partial.documents,null);
-  const stale=read();
-  database.db={};
-  assert.deepEqual({...await stale},{financial:null,documents:null});
-  const demoted=read();
-  role='viewer';
-  assert.deepEqual({...await demoted},{financial:null,documents:null});
+  for(const mode of ['replace','demote']){
+    visibility=false;
+    role='writer';
+    assert.equal((await read()).financial,null);
+    if(mode==='replace') database.db={open:true};
+    else role='viewer';
+    visibility=true;
+    await finish();
+    assert.equal(signals.length,1,mode);
+  }
+  assert.equal(verifications,4);
+  visibility=false;
+  documentFailure=false;
+  assert.equal((await read()).financial,null);
+  assert.equal(verifications,4,'Viewer cannot start Drive verification');
   assert.equal(queueReads,2);
+  visibility=true;
   assert.equal((await read()).financial.writer,false);
 });

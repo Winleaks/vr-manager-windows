@@ -11,9 +11,11 @@ export function savePublicationMetadata(db: Database.Database,id:number,value:Re
   db.prepare('INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(`billing_publication_state:${id}`,JSON.stringify(value));
 }
 export function financialPublicationQueue(db: Database.Database, now=Date.now()) {
-  const visible=normalBillingReadDatabase(db), retired=retiredLegacyCompanyIds(db);
+  const visible=normalBillingReadDatabase(db);
   const exists=(table:string,condition:string,id:number)=>!!db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name=?`).get(table)&&!!db.prepare(`SELECT 1 FROM ${table} WHERE ${condition} LIMIT 1`).get(id);
   const rows=visible.prepare(`SELECT q.*,c.name,c.supabase_company_id FROM billing_publication_queue q JOIN companies c ON c.id=q.company_id WHERE q.revision>q.published_revision AND c.vrbaker_missing=0 ORDER BY q.company_id`).all() as Array<{company_id:number;name:string;supabase_company_id:string;revision:number;published_revision:number;retry_at:number;attempts:number;last_error:string|null}>;
+  if (!rows.length) return [];
+  const retired=retiredLegacyCompanyIds(db);
   return rows.filter(row=>!retired.has(row.company_id)).flatMap(row=>{
     const id=row.company_id;
     if(row.supabase_company_id==='vrbaker-unassigned-company' && row.published_revision===0 &&

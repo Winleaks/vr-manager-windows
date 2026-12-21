@@ -25,8 +25,9 @@ export function SyncBanners() {
       timer = setTimeout(refresh, 5000);
     }
     refreshNow.current = refresh;
+    const unsubscribe = api.billing.onVisibilityReady(refresh);
     void refresh();
-    return () => { generation++; refreshNow.current = async () => {}; clearTimeout(timer); };
+    return () => { generation++; unsubscribe(); refreshNow.current = async () => {}; clearTimeout(timer); };
   }, []);
 
   return <>
@@ -34,6 +35,8 @@ export function SyncBanners() {
       documentRevision.current++;
       setOverview(current => ({ financial: current?.financial ?? null, documents }));
     }} />
-    <FinancialSyncBanner status={overview?.financial} refresh={() => refreshNow.current()} />
+    <FinancialSyncBanner status={overview?.financial}
+      canRetry={overview?.financial?.writer ?? (overview?.documents?.canRetry === true && !overview.documents.verificationPending)}
+      refresh={() => refreshNow.current()} />
   </>;
 }

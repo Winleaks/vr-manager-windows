@@ -182,3 +182,14 @@ test('concurrent rotation is rejected; lock/role changes during commit never dis
     assert.deepEqual(business(g.current()), business(g.vault));
   }
 });
+
+test('queued visibility verification stops before Drive access when the Writer becomes a Viewer', async () => {
+  const f=fixture();
+  f.state.visibilityReady=false;
+  const verification=f.api.ensureNormalBillingVisibility();
+  f.state.role='viewer';
+  await assert.rejects(verification,/rolul s-a schimbat/);
+  assert.equal(f.state.reads,0);
+  assert.equal(f.state.writes,0);
+  assert.equal(f.state.visibilityReady,false);
+});

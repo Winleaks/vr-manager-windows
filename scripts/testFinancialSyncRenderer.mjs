@@ -36,4 +36,23 @@ try{const {chromium}=createRequire(import.meta.url)(process.env.VR_HUB_PLAYWRIGH
  assert.equal(await retry.count(),0);
  assert.deepEqual(errors,[]);
  console.log('PASS: stale document status ignored after retry, independent financial error.');
+ await page.evaluate(()=>{
+   window.desktopApi.billing.getSyncOverview=async()=>({
+     financial:null, documents:{verificationPending:true,canRetry:false,statusMessage:'Verificare pe Writer'}
+   });
+   window.__sync.ready();
+ });
+ await page.getByText('Verificare pe Writer').waitFor({timeout:2000});
+ // The settings fixture is independently mounted as Writer. Only the banners changed role.
+ assert.equal(await banner.getByRole('button',{name:'Reîncearcă sincronizarea',exact:true}).count(),0);
+ await page.evaluate(()=>{
+   window.desktopApi.billing.getSyncOverview=async()=>({
+     financial:{writer:false,pending:0,blocked:[]},documents:{pending:0}
+   });
+   window.__sync.ready();
+ });
+ await page.getByText(/gestionată de calculatorul principal/).waitFor({timeout:2000});
+ assert.equal(await page.getByText('Verificare pe Writer').count(),0);
+ assert.deepEqual(errors,[]);
+ console.log('PASS: no stale Writer retry on Viewer, immediate recovery after verification.');
 }finally{await browser?.close();await server.close();}

@@ -6,7 +6,7 @@ import * as billingRepo from '../database/repositories/billingRepo';
 import { updateSharedIssuerSettings } from '../database/sharedIssuerSettings';
 import { isBillingPublishing, retryBillingPublication } from '../integrations/billingPublisher';
 import { handleTrustedIpc as registerTrustedIpc } from './trustedHandler';
-import { normalBillingReadDatabase } from '../database/normalBillingVisibility';
+import { normalBillingReadDatabase, normalBillingVisibilityReady } from '../database/normalBillingVisibility';
 import { aggregateWeeklyOrders } from '../integrations/weeklyInvoiceImport';
 import { createVrBakerClient, syncVrBakerCatalog, syncVrBakerEntities } from '../integrations/vrBakerIntegration';
 import { hasVrBakerApiToken, removeLegacySupabaseCredential, setVrBakerApiToken } from '../integrations/vrBakerCredentials';
@@ -327,15 +327,30 @@ export function registerBillingHandlers() {
     return error ? { success: false, message: error } : { success: true, filePath };
   });
 
-  // Verify inside this handler so a failed financial projection still returns
-  // the document worker's verification-pending message, never unfiltered rows.
-  handleTrustedIpc('billing:syncOverview', async (): Promise<SyncOverview> => {
+  // A Drive verification can wait behind an upload. Return the safe pending
+  // status immediately and signal the renderer once the projection is ready.
+  const verifying = new WeakSet<typeof db>();
+  handleTrustedIpc('billing:syncOverview', (event): SyncOverview => {
     const connection = db;
-    const writer = getDeviceRole() === 'writer';
     const result: SyncOverview = { financial: null, documents: null };
+    try { result.documents = getDocumentSyncStatus(); }
+    catch { /* A document worker error must not hide financial status. */ }
+    const writer = result.documents?.canRetry ?? (getDeviceRole() === 'writer');
     try {
-      await ensureNormalBillingVisibility();
-      if (connection !== db || writer !== (getDeviceRole() === 'writer')) return result;
+      const pending = result.documents?.verificationPending ?? !normalBillingVisibilityReady(connection);
+      if (pending) {
+        if (writer && !verifying.has(connection)) {
+          verifying.add(connection);
+          void ensureNormalBillingVisibility().then(() => {
+            if (connection === db && connection.open && getDeviceRole() === 'writer' &&
+                !event.sender.isDestroyed() && normalBillingVisibilityReady(connection)) {
+              event.sender.send('billing-visibility-ready');
+            }
+          }).catch(() => { /* The next poll can retry after reconnect. */ })
+            .finally(() => verifying.delete(connection));
+        }
+        return result;
+      }
       const queue = financialPublicationQueue(connection);
       result.financial = {
         writer,
@@ -345,10 +360,6 @@ export function registerBillingHandlers() {
         temporary: queue.some(row => row.state === 'temporary_error'),
       };
     } catch { /* Unknown must never be shown as synchronized. */ }
-    if (connection === db && writer === (getDeviceRole() === 'writer')) {
-      try { result.documents = getDocumentSyncStatus(); }
-      catch { /* Keep the independent financial status available. */ }
-    }
     return result;
   });
 

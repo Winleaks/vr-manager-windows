@@ -48,7 +48,7 @@ window.desktopApi = {
     retryDocumentSync:async()=>{calls.push('retry-documents');return structuredClone(documentStatus)},
   },
   billing: {
-    getSyncOverview:async()=>({documents:structuredClone(documentStatus),
+    onVisibilityReady:()=>()=>{},getSyncOverview:async()=>({documents:structuredClone(documentStatus),
       financial:{writer:role==='writer',publishing:false,pending:0,blocked:[],temporary:false}}),
     getSettings: async () => ({}),
     getCreditNotes: async () => [], getCreditNoteDraft: async () => [invoice],
