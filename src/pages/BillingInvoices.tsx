@@ -117,7 +117,10 @@ export function BillingInvoices() {
       if (id === requestId.current) setLoadError(error instanceof Error ? error.message : 'Facturile nu au putut fi încărcate.');
     } finally { if (id === requestId.current) setLoading(false); }
   }, [debouncedSearch, statusFilter, issuerFilter, useDateFilter, startDate, endDate]);
+  // A save may finish after a newer filter has taken effect.
+  const reloadCurrent = useRef(loadInvoices);
   useEffect(() => {
+    reloadCurrent.current = loadInvoices;
     const requests = requestId;
     void loadInvoices(1);
     return () => { requests.current++; };
@@ -139,7 +142,7 @@ export function BillingInvoices() {
     if (testMode) {
       try {
         const result = await api.billing.deleteTestInvoice(inv.id, value);
-        await loadInvoices();
+        await reloadCurrent.current();
         setPendingInvoiceAction(null);
         const dependencies = [
           result.deletedPayments ? `${result.deletedPayments} încasări` : '',
@@ -155,7 +158,7 @@ export function BillingInvoices() {
     }
     try {
       await api.billing.cancelInvoice(inv.id, value);
-      await loadInvoices();
+      await reloadCurrent.current();
       setPendingInvoiceAction(null);
       notify(`Factura #${inv.invoice_number} a fost anulată și păstrată în registru. Anularea nu înlocuiește o notă de credit VAT.`);
     } catch (e: any) {
@@ -167,7 +170,7 @@ export function BillingInvoices() {
     if (!(await confirmAction(`Reemitem factura anulată #${inv.invoice_number} cu emitentul atribuit acum clientului și cu un număr nou?`))) return;
     try {
       const result = await api.billing.reissueCancelledInvoice(inv.id);
-      await loadInvoices();
+      await reloadCurrent.current();
       const replacement = await api.billing.getInvoice(result.invoiceId);
       if (replacement) await handlePrintPdf(replacement, true);
       notify(`Factura a fost reemisă cu numărul ${result.invoiceNumber}.`);
@@ -288,13 +291,13 @@ export function BillingInvoices() {
       </div>
 
       {loadError && <div role="alert" className="mb-4 text-red-700">{loadError} <button onClick={() => void loadInvoices()} className="underline">Reîncearcă</button></div>}
-      <div className="flex items-center justify-between gap-3 mb-3">
+      {!loadError && <div className="flex items-center justify-between gap-3 mb-3">
         <span role="status">{loading ? 'Se încarcă facturile...' : `${total} ${total === 1 ? 'factură' : 'facturi'} · Pagina ${page} din ${Math.max(1, Math.ceil(total / 50))}`}</span>
         <div className="flex gap-3"><button disabled={loading || page <= 1} onClick={() => void loadInvoices(page-1)} className="disabled:opacity-40">Înapoi</button><button disabled={loading || page*50 >= total} onClick={() => void loadInvoices(page+1)} className="disabled:opacity-40">Înainte</button></div>
-      </div>
+      </div>}
       {/* Tabel cu facturi */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        {loading && !invoices.length ? (
+        {loadError ? null : loading && !invoices.length ? (
           <div className="p-12 text-center text-slate-500 flex items-center justify-center gap-3">
             <Loader2 size={24} className="animate-spin text-indigo-600" />
             <span>Se încarcă facturile...</span>
@@ -306,7 +309,7 @@ export function BillingInvoices() {
             <p className="text-sm mt-1">Poți genera facturi din <strong>Comenzi</strong> sau din <strong>Factură manuală</strong>.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto inert:opacity-50" inert={loading || searchQuery !== debouncedSearch}>
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase tracking-wider">
@@ -422,7 +425,7 @@ export function BillingInvoices() {
           setInvoices((previous) => previous.map((invoice) => invoice.id === saved.id ? saved : invoice));
           setEditingInvoice(null);
           setInvoiceNotice(message);
-          void loadInvoices();
+          void reloadCurrent.current();
         }}
       />}
 
@@ -433,7 +436,7 @@ export function BillingInvoices() {
         onSaved={async () => {
           setPaymentInvoice(null);
           setInvoiceNotice(`Încasarea pentru factura #${paymentInvoice.invoice_number} a fost salvată. Soldul și statusul au fost recalculate.`);
-          await loadInvoices();
+          await reloadCurrent.current();
         }}
       />}
 

@@ -55,4 +55,23 @@ try{const {chromium}=createRequire(import.meta.url)(process.env.VR_HUB_PLAYWRIGH
  assert.equal(await page.getByText('Verificare pe Writer').count(),0);
  assert.deepEqual(errors,[]);
  console.log('PASS: no stale Writer retry on Viewer, immediate recovery after verification.');
+ // A Writer retry may finish after a Viewer overview has already been applied.
+ await page.evaluate(()=>{
+   const pending={pending:1,items:[],canRetry:true};
+   window.desktopApi.billing.getSyncOverview=async()=>({financial:{writer:true,pending:0,blocked:[]},documents:pending});
+   window.desktopApi.system.retryDocumentSync=()=>new Promise(resolve=>{
+     window.__sync.finishRetry=()=>resolve(pending);
+   });
+   window.__sync.ready();
+ });
+ await retry.click({timeout:2000});
+ await page.evaluate(()=>{
+   window.desktopApi.billing.getSyncOverview=async()=>({financial:{writer:false,pending:0,blocked:[]},documents:{canRetry:false,pending:0}});
+   window.__sync.ready();
+ });
+ await retry.waitFor({state:'hidden',timeout:2000});
+ await page.evaluate(()=>{window.__sync.finishRetry();return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ assert.equal(await retry.count(),0,'a delayed Writer response must not restore controls on Viewer');
+ assert.deepEqual(errors,[]);
+ console.log('PASS: ignored delayed Writer document retry on Viewer.');
 }finally{await browser?.close();await server.close();}

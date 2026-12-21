@@ -15,8 +15,12 @@ try{
  await page.getByText(/Pagina 1 din 1/).waitFor();
  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  assert.deepEqual(await page.evaluate(()=>window.__invoices.calls.filter(q=>q.search==='reset').map(q=>q.page)),[1]);
- await search.fill('slow');await page.waitForFunction(()=>window.__invoices.calls.some(q=>q.search==='slow'));await search.fill('latest');await page.getByText('#latest',{exact:true}).waitFor();await page.waitForTimeout(850);assert.equal(await page.getByText('#slow',{exact:true}).count(),0);
- await page.evaluate(()=>window.__invoices.fail=true);await search.fill('failure');await page.getByRole('alert').waitFor();await page.evaluate(()=>window.__invoices.fail=false);await page.getByRole('button',{name:'Reîncearcă'}).click();await page.getByText('#failure',{exact:true}).waitFor();
+ await search.fill('slow');await page.waitForFunction(()=>window.__invoices.calls.some(q=>q.search==='slow'));assert.equal(await page.locator('table').evaluate(table=>!!table.closest('[inert]')),true);
+ await search.fill('latest');await page.getByText('#latest',{exact:true}).waitFor();await page.waitForTimeout(850);assert.equal(await page.getByText('#slow',{exact:true}).count(),0);
+ await page.evaluate(()=>window.__invoices.fail=true);await search.fill('failure');await page.getByRole('alert').waitFor();
+ assert.equal(await page.locator('tbody tr').count(),0,'failed search must not leave unrelated invoices actionable');
+ await page.evaluate(()=>window.__invoices.fail=false);await page.getByRole('button',{name:'Reîncearcă'}).click();await page.getByText('#failure',{exact:true}).waitFor();
+ assert.equal(await page.locator('table').evaluate(table=>!!table.closest('[inert]')),false);
  await page.evaluate(()=>window.__testExports());const exports=await page.evaluate(()=>window.__invoices.exports);assert.equal(exports.length,2);assert.deepEqual(exports[0].bytes.slice(0,2),[80,75]);assert.deepEqual(exports[1].bytes.slice(0,4),[37,80,68,70]);
  await page.screenshot({path:'/private/tmp/hub-invoices-paged.png',fullPage:true});assert.deepEqual(errors,[]);console.log('PASS: initial search, 50-row pages, full search, stale response rejection and error retry.');
 }finally{await browser?.close();await server.close();}

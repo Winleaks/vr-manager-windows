@@ -15,11 +15,12 @@ const navigation = [['invoices', 'Facturi', Receipt], ['payments', 'Istoric Plă
 /** Read-only composition: it never mounts Writer forms, settings, or import/catalog flows. */
 export function ProtectedViewer({ onLocked }: { onLocked: () => void }) {
   const [tab, setTab] = useState('invoices');
-  const scrollRef = useRememberedScroll(tab);
   const [companyKey, setCompanyKey] = useState('');
   const [search, setSearch] = useState('');
   const [data, setData] = useState<{ companies: any[]; invoices: any[]; payments: any[]; notes: any[]; balances: any[] } | null>(null);
   const [loading, setLoading] = useState(false);
+  // The loading notice above the list changes its height during a rapid tab switch.
+  const scrollRef = useRememberedScroll(tab, !!data && !loading);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [updated, setUpdated] = useState('');

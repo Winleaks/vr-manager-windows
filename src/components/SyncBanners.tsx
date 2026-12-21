@@ -20,7 +20,8 @@ export function SyncBanners() {
       catch { next = { financial: null, documents: null }; }
       if (request !== generation) return;
       // A manual retry may have returned a newer document status during this read.
-      if (before === documentRevision.current) setOverview(next);
+      if (before === documentRevision.current || !next.documents?.canRetry ||
+          next.documents.verificationPending || next.financial?.writer === false) setOverview(next);
       else setOverview(current => ({ ...next, documents: current?.documents ?? null }));
       timer = setTimeout(refresh, 5000);
     }
@@ -33,7 +34,12 @@ export function SyncBanners() {
   return <>
     <DocumentSyncBanner status={overview?.documents} onRetried={documents => {
       documentRevision.current++;
-      setOverview(current => ({ financial: current?.financial ?? null, documents }));
+      setOverview(current => {
+        // A delayed Writer retry cannot supersede a role change or an unverified register.
+        if (!current?.documents?.canRetry || current.financial?.writer === false ||
+            (current.documents.verificationPending && !documents.verificationPending)) return current;
+        return { financial: current.financial, documents };
+      });
     }} />
     <FinancialSyncBanner status={overview?.financial}
       canRetry={overview?.financial?.writer ?? (overview?.documents?.canRetry === true && !overview.documents.verificationPending)}

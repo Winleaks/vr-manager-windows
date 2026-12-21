@@ -37,6 +37,7 @@ window.desktopApi = {
   },
   system:{
     getDeviceRole:async () => ({role}), rendererReady:async () => {}, getDocumentSyncStatus:async () => ({}),
+    onDatabaseReplicaUpdated:() => () => {},
     onUpdateStateChanged:() => () => {}, getUpdateState:async () => ({}),
   },
   billing:{onVisibilityReady:()=>()=>{},getSyncOverview:async()=>({financial:{writer:role==='writer',pending:0,blocked:[]},documents:{pending:0}}),getPublicationStatus:async () => ({writer:true,pending:[]}),wakePublication:async () => {}},
