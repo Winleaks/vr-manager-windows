@@ -49,3 +49,15 @@ test('only the reviewed Browserslist data change preserves the installed runtime
   withNativeChange.packages['node_modules/better-sqlite3'].version = 'changed';
   assert.notDeepEqual(compatibility.lockForRuntimeId(withNativeChange), normalized);
 });
+
+test('0.1.169 only accepts the compatible 0.1.168 channel and never selects an installer', () => {
+  const previous = { version: '0.1.168', runtime: 'installed' };
+  const mode = compatibility.updateMode;
+  assert.equal(mode('0.1.169', 'installed', previous), 'components');
+  assert.throws(() => mode('0.1.169', 'changed', previous), /requires the compatible signed/);
+  assert.throws(() => mode('0.1.169', 'installed', undefined), /requires the compatible signed/);
+  const older = { ...previous, version: '0.1.167' };
+  assert.throws(() => mode('0.1.169', 'installed', older), /requires the compatible signed/);
+  assert.equal(mode('0.1.168', 'installed', older), 'components');
+  assert.throws(() => mode('0.1.168', 'changed', older), /requires the compatible signed/);
+});
