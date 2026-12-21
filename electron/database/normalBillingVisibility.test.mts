@@ -721,3 +721,81 @@ test('payment report preserves visible advances, revisions and handoffs across v
     assert.throws(read, /Vizibilitatea/);
   } finally { db.close(); }
 });
+
+test('catalog refresh invalidates only changed invoice orders and repairs stale credit lines atomically', () => {
+  const {db,repo} = fixture();
+  try {
+    db.exec(`
+      UPDATE invoice_items SET external_product_id='p'||id, product_order=7;
+      INSERT INTO credit_note_items(credit_note_id,source_invoice_id,source_invoice_item_id,store_name,product_name,
+        quantity,unit_amount,net_amount,total_amount,product_order) VALUES(1,1,1,'Store','Bread',1,10,10,10,7);
+      UPDATE invoices SET drive_file_id='file-'||id;
+      UPDATE document_sync_queue SET state='ready',verified_at=10;
+    `);
+    const sync = (displayOrder: number | null) => repo.syncProductsFromVrBaker([
+      {id:'p1',name:'Bread',displayOrder,priceStandard:10,available:true},
+    ]);
+    const rows = () => db.prepare(`SELECT i.id,i.drive_file_id,i.document_revision,i.paid_amount,i.total_amount,
+      q.generation,q.state,q.verified_at,b.revision
+      FROM invoices i JOIN document_sync_queue q ON q.kind='invoice' AND q.document_id=i.id
+      JOIN billing_publication_queue b ON b.company_id=i.store_id ORDER BY i.id`).all() as any[];
+    const order = () => db.prepare('SELECT product_order FROM credit_note_items').pluck().get();
+    const original = rows();
+    sync(7);
+    sync(7);
+    assert.deepEqual(rows(),original);
+    db.exec('UPDATE credit_note_items SET product_order=NULL');
+    sync(7);
+    assert.equal(order(),7);
+    assert.deepEqual(rows(),original);
+    sync(null);
+    const changed = rows();
+    assert.equal(order(),null);
+    assert.equal(changed[0].document_revision,original[0].document_revision+1);
+    assert.equal(changed[0].generation,original[0].generation+1);
+    assert.equal(changed[0].state,'pending');
+    assert.equal(changed[0].drive_file_id,null);
+    assert.equal(changed[0].paid_amount,original[0].paid_amount);
+    assert.equal(changed[0].total_amount,original[0].total_amount);
+    assert.deepEqual(changed[1],original[1]);
+    sync(null);
+    assert.deepEqual(rows(),changed);
+    db.exec("CREATE TRIGGER abort_reorder BEFORE UPDATE ON credit_note_items BEGIN SELECT RAISE(ABORT,'rollback'); END");
+    assert.throws(()=>sync(8),/rollback/);
+    assert.deepEqual(rows(),changed);
+    assert.equal(db.prepare("SELECT display_order FROM cloud_products WHERE supabase_product_id='p1'").pluck().get(),null);
+    db.exec('DROP TRIGGER abort_reorder');
+    sync(8);
+    assert.equal(order(),8);
+    assert.equal(rows()[0].generation,changed[0].generation+1);
+  } finally { db.close(); }
+});
+
+test('targeted reads preserve document, payment and credit visibility for pending and ready transfers', () => {
+  const {db} = fixture();
+  try {
+    const lookup = visibility.normalBillingReadDatabase(db,undefined,'lookup');
+    const full = visibility.normalBillingReadDatabase(db);
+    const compare = () => {
+      for (const table of ['invoices','payments','invoice_items','invoice_drive_identity','credit_notes',
+        'invoice_credit_applications','document_sync_queue','companies','stores','clients']) {
+        const sql = 'SELECT * FROM '+table+' ORDER BY 1,2';
+        assert.deepEqual(lookup.prepare(sql).all(),full.prepare(sql).all(),table);
+      }
+      assert.deepEqual(documentSyncStatus(lookup),documentSyncStatus(full));
+    };
+    assert.throws(()=>lookup.prepare('SELECT * FROM payments'),/Vizibilitatea/);
+    visibility.replaceNormalBillingVisibility(db,[2]);
+    db.exec(`INSERT INTO invoice_drive_identity(invoice_id,company_id,store_id) VALUES(1,1,1),(2,2,2);
+      INSERT INTO credit_note_invoice_links(credit_note_id,invoice_id,credited_net,credited_total) VALUES(1,2,1,1);`);
+    compare();
+    assert.equal(lookup.prepare('SELECT COUNT(*) FROM credit_notes').pluck().get(),0);
+    db.exec("INSERT INTO invoice_handoffs(operation_id,invoice_id,payload_hash,state) VALUES('a',1,'test','prepared'),('b',2,'test','ready')");
+    compare();
+    assert.deepEqual(lookup.prepare('SELECT invoice_id FROM invoice_items').pluck().all(),[2]);
+    db.exec("UPDATE invoice_handoffs SET state='ready'");
+    compare();
+    visibility.invalidateNormalBillingVisibility(db);
+    assert.throws(()=>documentSyncStatus(lookup),/Vizibilitatea/);
+  } finally { db.close(); }
+});

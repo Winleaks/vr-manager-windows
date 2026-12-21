@@ -1135,7 +1135,7 @@ export async function cleanupPublishedInvoiceCopies() {
       AND c.vrbaker_missing=0 AND q.revision=q.published_revision
       AND NOT EXISTS(SELECT 1 FROM billing_publication_delivery p WHERE p.company_id=q.company_id)
       AND NOT EXISTS(SELECT 1 FROM document_sync_queue w WHERE w.kind='invoice' AND w.document_id=i.id AND w.state!='ready')`;
-  const rows=normalBillingReadDatabase(db).prepare(`${eligible} AND d.cleanup_attempts<8 AND d.cleanup_retry_at<=? LIMIT 10`).all(Date.now()) as {
+  const rows=normalBillingReadDatabase(db, undefined, 'lookup').prepare(`${eligible} AND d.cleanup_attempts<8 AND d.cleanup_retry_at<=? LIMIT 10`).all(Date.now()) as {
     invoice_id:number;file_id:string;cleanup:string;verified_name:string;verified_parent:string;verified_checksum:string;verified_size:number;cleanup_attempts:number;
   }[];
   if(!rows.length) return;
@@ -1144,7 +1144,7 @@ export async function cleanupPublishedInvoiceCopies() {
   for(const row of rows) await withInvoiceDriveLock(row.invoice_id,async()=>{try{
     const assertCurrent=()=>{
       if(getDeviceRole()!=='writer'||db!==connection||!connection.open||
-        !normalBillingReadDatabase(db).prepare(`SELECT 1 FROM (${eligible}) WHERE invoice_id=? AND file_id=? AND cleanup=?`).get(row.invoice_id,row.file_id,row.cleanup)) {
+        !normalBillingReadDatabase(db, undefined, 'lookup').prepare(`SELECT 1 FROM (${eligible}) WHERE invoice_id=? AND file_id=? AND cleanup=?`).get(row.invoice_id,row.file_id,row.cleanup)) {
         throw new InvoiceDriveDocumentError('Publicarea facturii s-a schimbat; curățarea este amânată.');
       }
     };
@@ -1201,7 +1201,7 @@ export async function reconcileInvoicePdfs() {
     });
     if(!verified){unresolved.push(row.id);continue;}
     if(getDeviceRole()!=='writer' || connection !== db) throw new Error('Baza de date sau rolul s-a schimbat. Reia asocierea.');
-    if (!normalBillingReadDatabase(db).prepare('SELECT 1 FROM invoices WHERE id=?').get(row.id)) continue;
+    if (!normalBillingReadDatabase(db, undefined, 'lookup').prepare('SELECT 1 FROM invoices WHERE id=?').get(row.id)) continue;
     linked += db.prepare('UPDATE invoices SET drive_file_id=? WHERE id=? AND document_revision=? AND drive_file_id IS NULL').run(match.id,row.id,row.document_revision).changes;
   }
   return {linked,unresolved};

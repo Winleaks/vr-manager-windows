@@ -4,6 +4,7 @@ import { readRevision } from '../readRevision.ts';
 import { readInvoicePaymentTerms, readInvoiceTermsBatch } from '../invoicePaymentTerms';
 import { assertNormalBillingVisibilityReady, normalBillingReadDatabase } from '../normalBillingVisibility';
 const normalRead = (companyId?: number) => normalBillingReadDatabase(db, companyId);
+const lookupRead = () => normalBillingReadDatabase(db, undefined, 'lookup');
 // The owner lookup narrows the projection. It never authorizes a document:
 // all data, including existence and status, still goes through normalRead.
 function documentReader(kind: 'invoices' | 'credit_notes', id: number) {
@@ -17,7 +18,7 @@ function documentReader(kind: 'invoices' | 'credit_notes', id: number) {
 function assertVisible(table: 'companies' | 'stores' | 'clients' | 'invoices' | 'invoice_items' | 'payments' | 'credit_notes' | 'invoice_credit_applications', id: number) {
   requirePositiveInteger(id, 'Înregistrarea');
   const reader = table === 'invoices' || table === 'credit_notes' ? documentReader(table, id)
-    : normalRead(table === 'companies' ? id : undefined);
+    : table === 'companies' ? normalRead(id) : lookupRead();
   if (!reader.prepare(`SELECT 1 FROM ${table} WHERE id=?`).get(id)) throw Error('Înregistrarea nu este disponibilă în facturarea normală.');
 }
 
@@ -26,7 +27,7 @@ function assertVisible(table: 'companies' | 'stores' | 'clients' | 'invoices' | 
 function assertSelectionVisible(table: 'stores' | 'invoice_items', input: number[]) {
   const ids = new Set(input.map(id => requirePositiveInteger(id, 'Înregistrarea')));
   if (!ids.size) return;
-  const count = normalRead().prepare(`SELECT count(*) FROM ${table}
+  const count = lookupRead().prepare(`SELECT count(*) FROM ${table}
     WHERE id IN (SELECT value FROM json_each(?))`).pluck().get(JSON.stringify([...ids]));
   if (count !== ids.size) throw Error('Înregistrarea nu este disponibilă în facturarea normală.');
 }
@@ -472,8 +473,8 @@ export function updatePayment(data: UpdatePaymentInput) {
 }
 
 export function deletePayment(data: DeletePaymentInput) {
-  const visible = normalRead().prepare('SELECT 1 FROM payments WHERE id=?').get(data.id) ||
-    normalRead().prepare(`SELECT 1 FROM billing_audit_events a JOIN companies c ON c.id=a.company_id
+  const visible = lookupRead().prepare('SELECT 1 FROM payments WHERE id=?').get(data.id) ||
+    lookupRead().prepare(`SELECT 1 FROM billing_audit_events a JOIN companies c ON c.id=a.company_id
       WHERE a.event_type='payment_deleted' AND json_extract(a.details, '$.operationId')=?
         AND json_extract(a.details, '$.paymentId')=? LIMIT 1`).get(data.operationId, data.id);
   if (!visible) throw Error('Încasarea nu este disponibilă în facturarea normală.');
@@ -595,7 +596,7 @@ export function getInvoiceById(invoiceIdInput: number) {
   return { ...hydrateInvoice(invoice), accountOutstanding: invoice.issuer_id ? outstandingReport(db, invoice.company_id, invoice.issuer_id, invoice.store_id) : undefined };
 }
 
-export function getPaymentReport(from: string, to: string) { return paymentReport(normalBillingReadDatabase(db, undefined, 'paymentReport'), from, to); }
+export function getPaymentReport(from: string, to: string) { return paymentReport(lookupRead(), from, to); }
 export function getStatement(companyId: number, issuerId: number, from: string, to: string) { return statementReport(normalRead(companyId), companyId, issuerId, from, to); }
 
 const invoiceSearchConnections = new WeakSet<object>();
@@ -802,6 +803,8 @@ export function syncProductsFromVrBaker(products: VrBakerProduct[]) {
           AND available != 0
       `).run(...products.map((product) => product.id));
     }
+    // Even a no-op UPDATE triggers PDF invalidation and publication. Compare
+    // null-safely and still repair stale orders on older or imported lines.
     db.prepare(`
       UPDATE invoice_items
       SET product_order = (
@@ -810,9 +813,10 @@ export function syncProductsFromVrBaker(products: VrBakerProduct[]) {
         LIMIT 1
       )
       WHERE external_product_id IS NOT NULL
-        AND EXISTS (
-          SELECT 1 FROM cloud_products cp
+        AND (
+          SELECT cp.display_order IS NOT invoice_items.product_order FROM cloud_products cp
           WHERE cp.supabase_product_id = invoice_items.external_product_id
+          LIMIT 1
         )
     `).run();
     db.prepare(`
@@ -821,8 +825,8 @@ export function syncProductsFromVrBaker(products: VrBakerProduct[]) {
         SELECT item.product_order FROM invoice_items item
         WHERE item.id = credit_note_items.source_invoice_item_id
       )
-      WHERE EXISTS (
-        SELECT 1 FROM invoice_items item
+      WHERE (
+        SELECT item.product_order IS NOT credit_note_items.product_order FROM invoice_items item
         WHERE item.id = credit_note_items.source_invoice_item_id
       )
     `).run();

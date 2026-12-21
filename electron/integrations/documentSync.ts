@@ -44,7 +44,7 @@ export function getDocumentSyncStatus(): DocumentSyncStatus {
     return { ...status, pending: 0, blocked: 0, items: [], workerError };
   }
   idleRevision = undefined;
-  const reader = normalBillingReadDatabase(db);
+  const reader = normalBillingReadDatabase(db, undefined, 'lookup');
   const queue = db.prepare("SELECT 1 FROM document_sync_queue WHERE state IN ('blocked','pending') LIMIT 1").get()
     ? documentSyncStatus(reader)
     : { pending: 0, blocked: 0, items: [] };
@@ -96,7 +96,7 @@ export async function syncPendingDocuments() {
     await ensureNormalBillingVisibility();
     if (!current()) return;
     workerError = null;
-    for (const item of dueDocuments(normalBillingReadDatabase(connection))) {
+    for (const item of dueDocuments(normalBillingReadDatabase(connection, undefined, 'lookup'))) {
       if(driverCashHasPriority()) return;
       if (getDeviceRole() !== 'writer' || connection !== db || !connection.open || !isDocumentDriveConnected()) return;
       // A manual upload may have completed since selection. Do not regenerate it.

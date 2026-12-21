@@ -29,8 +29,8 @@ const equivalents = {
   },
   // 0.1.170 schema and migrations unchanged. Only the read projection is scoped.
   'electron/database/normalBillingVisibility.ts': {
-    'f182993abce048b6b9958fd547666cbf98d92ef9c19f24b54d89f2ba748b77ae': 'fd8cfd9485faa1e737de3e241da07eb4889ebef9074e1cba9d18ede6708356b7',
-    '9e8292366069079adcd74d58273e9eca69280271a470e44c9bf551ebf3f8e753': '961e523ce2c463a1da3d11c748b14180507207c8fe7d7d16d4f93ad24ef39473'
+    '24b069a76107cdec899564cbcd56371f9e26879872c3bb38c5da5d72ac796a31': 'fd8cfd9485faa1e737de3e241da07eb4889ebef9074e1cba9d18ede6708356b7',
+    'c4f2be381c42bd7690d927097fbd6ec7b5417269946d5fbbf76bc459d057c00d': '961e523ce2c463a1da3d11c748b14180507207c8fe7d7d16d4f93ad24ef39473'
   },
   'electron/database/db.ts': {
     'a0e860a68be7800382d285a181da0c21e7d30deb77f9f3e8acf3da25f774a000': '8b29753429eef03695a986f59cab9e836339cf04ad552fffff2578078aa422fb',
