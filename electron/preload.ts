@@ -134,7 +134,7 @@ export const desktopApi = {
       ipcRenderer.invoke('get-cash-transactions-by-date', startDate, endDate, category),
     getHistoricalZReports: (startDate: string, endDate: string) =>
       ipcRenderer.invoke('get-historical-z-reports', startDate, endDate),
-    getDailyReport: (date: string) => ipcRenderer.invoke('get-daily-cash-report', date),
+    getDailyReport: (date: string, mode?: 'summary') => ipcRenderer.invoke('get-daily-cash-report', date, mode),
     prepareWhatsAppReport: (date: string) => ipcRenderer.invoke('prepare-daily-cash-whatsapp', date),
     deleteTransaction: (transactionId: number, expectedRevision?:number) =>
       ipcRenderer.invoke('delete-cash-transaction', transactionId, expectedRevision),

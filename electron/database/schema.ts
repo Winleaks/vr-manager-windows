@@ -1,3 +1,14 @@
+// Keep localtime out of the index. Legacy values such as 'now' must never
+// invoke a non-deterministic date function when inserting or upgrading.
+export const cashCreatedJulian = "CASE WHEN created_at GLOB '????-??-??*' THEN julianday(created_at) END";
+
+// These tables and columns exist only after the driver cash migrations.
+export const driverCashIndexes = `
+CREATE INDEX IF NOT EXISTS idx_cash_root ON cash_transactions(driver_cash_root) WHERE driver_cash_root IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_cash_receipt_driver_date ON driver_cash_receipts(driver_id, recorded_at_ms);
+CREATE INDEX IF NOT EXISTS idx_cash_operation_root ON driver_cash_operations(root_id, state);
+`;
+
 export const initialSchema = `
 CREATE TABLE IF NOT EXISTS pastry_daily_cache(day TEXT PRIMARY KEY, payload TEXT NOT NULL, updated TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pastry_managed_products(external_id TEXT PRIMARY KEY);
@@ -350,6 +361,7 @@ CREATE INDEX IF NOT EXISTS idx_productions_product_date ON productions(finished_
 CREATE INDEX IF NOT EXISTS idx_stock_movements_raw_material ON stock_movements(raw_material_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_finished_product_movements_fp ON finished_product_movements(finished_product_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_cash_transactions_day ON cash_transactions(cash_day_id);
+CREATE INDEX IF NOT EXISTS idx_cash_created_julian ON cash_transactions(${cashCreatedJulian});
 CREATE INDEX IF NOT EXISTS idx_cash_day_events_day ON cash_day_events(cash_day_id, created_at);
 CREATE TABLE IF NOT EXISTS pastry_cash_events(
  seq INTEGER PRIMARY KEY AUTOINCREMENT, request TEXT NOT NULL UNIQUE, item INTEGER NOT NULL, product TEXT NOT NULL,

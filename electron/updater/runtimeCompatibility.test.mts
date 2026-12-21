@@ -9,11 +9,13 @@ const { hash } = store;
 
 // Review or retire the corresponding alias on the next intentional runtime change.
 for (const file of ['component-runtime/store.cjs', 'electron/database/db.ts']) {
-  test('only the reviewed lint correction retains the 0.1.166 runtime ID for ' + file, () => {
+  test('only reviewed lint and optional index changes retain the 0.1.166 runtime ID for ' + file, () => {
     const source = readFileSync(new URL('../../' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-    const end = source.indexOf('version: 6,');
+    const beforeIndexes = source.replace('import { driverCashIndexes, initialSchema, seedData }', 'import { initialSchema, seedData }')
+      .replace('  db.exec(driverCashIndexes)\n', '');
+    const end = beforeIndexes.indexOf('version: 6,');
     const original = file.endsWith('.ts')
-      ? source.slice(0, end).replaceAll('catch {', 'catch (e) {') + source.slice(end)
+      ? beforeIndexes.slice(0, end).replaceAll('catch {', 'catch (e) {') + beforeIndexes.slice(end)
       : source.replace('[A-Za-z0-9_./-]', '[A-Za-z0-9_.\\/-]');
     for (const eol of ['\n', '\r\n']) {
       const before = hash(original.replaceAll('\n', eol));

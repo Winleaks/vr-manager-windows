@@ -95,8 +95,8 @@ export function registerDailyCashHandlers() {
   handleTrustedIpc('get-historical-z-reports', (_e, startDate, endDate) => {
     return cashRepo.getHistoricalZReports(startDate, endDate);
   });
-  handleTrustedIpc('get-daily-cash-report', (_e, date) => {
-    return cashRepo.getDailyReport(date);
+  handleTrustedIpc('get-daily-cash-report', (_e, date, mode) => {
+    return mode === 'summary' ? cashRepo.getDailySummary(date) : cashRepo.getDailyReport(date);
   });
   handleTrustedIpc('prepare-daily-cash-whatsapp', async (_e, date) => {
     const report = cashRepo.getDailyReport(date);

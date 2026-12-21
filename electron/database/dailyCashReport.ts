@@ -62,17 +62,55 @@ function money(value: number) {
   return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 }
 
+function readCashDay(connection: SqliteDatabase, dateInput: unknown) {
+  const date = requireIsoDate(dateInput, 'Data raportului');
+  return connection.prepare(`
+    SELECT id, date, opening_balance, closing_balance, is_closed
+    FROM cash_days
+    WHERE date = ?
+  `).get(date) as CashDayRow | undefined;
+}
+
+function cashSummary(day: CashDayRow, now: Date, netCashFlow: number) {
+  const calculatedBalance = money(Number(day.opening_balance) + netCashFlow);
+  const isClosed = Boolean(day.is_closed);
+  const balance = isClosed && day.closing_balance !== null
+    ? money(day.closing_balance)
+    : calculatedBalance;
+
+  return {
+    dayId: day.id,
+    date: day.date,
+    isClosed,
+    canReopen: isClosed && day.date === localIsoDate(now),
+    balance,
+  };
+}
+
+export function getDailyCashSummary(connection: SqliteDatabase, dateInput: unknown, now = new Date()) {
+  const day = readCashDay(connection, dateInput);
+  if (!day) return null;
+  let totalIn = 0;
+  let totalOut = 0;
+  if (!day.is_closed || day.closing_balance === null) {
+    const rows = connection.prepare(`
+      SELECT type, amount FROM cash_transactions
+      WHERE cash_day_id = ? ORDER BY created_at ASC, id ASC
+    `).iterate(day.id) as Iterable<{ type: string; amount: number }>;
+    for (const row of rows) {
+      if (row.type === 'IN') totalIn += money(row.amount);
+      if (row.type === 'OUT') totalOut += money(row.amount);
+    }
+  }
+  return cashSummary(day, now, money(money(totalIn) - money(totalOut)));
+}
+
 export function getDailyCashReportSnapshot(
   connection: SqliteDatabase,
   dateInput: unknown,
   now = new Date(),
 ): DailyCashReportSnapshot | null {
-  const date = requireIsoDate(dateInput, 'Data raportului');
-  const day = connection.prepare(`
-    SELECT id, date, opening_balance, closing_balance, is_closed
-    FROM cash_days
-    WHERE date = ?
-  `).get(date) as CashDayRow | undefined;
+  const day = readCashDay(connection, dateInput);
   if (!day) return null;
 
   const rows = connection.prepare(`
@@ -129,24 +167,16 @@ export function getDailyCashReportSnapshot(
   totalIn = money(totalIn);
   totalOut = money(totalOut);
   const netCashFlow = money(totalIn - totalOut);
-  const calculatedBalance = money(Number(day.opening_balance) + netCashFlow);
-  const isClosed = Boolean(day.is_closed);
-  const balance = isClosed && day.closing_balance !== null
-    ? money(day.closing_balance)
-    : calculatedBalance;
+  const summary = cashSummary(day, now, netCashFlow);
 
   return {
-    dayId: day.id,
-    date: day.date,
-    status: isClosed ? 'FINAL' : 'PROVIZORIU',
-    isClosed,
-    canReopen: isClosed && day.date === localIsoDate(now),
+    ...summary,
+    status: summary.isClosed ? 'FINAL' : 'PROVIZORIU',
     generatedAt: now.toISOString(),
     openingBalance: money(day.opening_balance),
     totalIn,
     totalOut,
     netCashFlow,
-    balance,
     transactionCount: transactions.length,
     categoryTotals: Array.from(categoryTotals.values()),
     transactions,

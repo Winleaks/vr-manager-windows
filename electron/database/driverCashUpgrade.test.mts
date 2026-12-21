@@ -8,7 +8,7 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import ts from 'typescript';
 import Database from 'better-sqlite3';
-import {initialSchema} from './schema.ts';
+import {driverCashIndexes,initialSchema} from './schema.ts';
 import {ensureBillingIssuerSchema,scheduleVatraDefault,applyPendingVatraDefault} from './billingIssuers.ts';
 import {ensureCreditNoteSchema} from './creditNotes.ts';
 import {installBillingPublication} from './billingPublication.ts';
@@ -30,7 +30,7 @@ function fixture(rejectBackup=false) {
  const source=ts.createSourceFile('db.ts',readFileSync(new URL('./db.ts',import.meta.url),'utf8'),ts.ScriptTarget.Latest,true);
  const names=new Set(['initDb','createPreMigrationSnapshotIfNeeded','runMigrations']);
  const code=source.statements.filter(node=>ts.isFunctionDeclaration(node)&&names.has(node.name?.text||'')).map(node=>node.getText(source).replace('export ','')).join('\n');
- const bindings={scheduleVatraDefault,applyPendingVatraDefault,getDeviceRole:()=> 'writer',installInvoiceHandoffs,db,fs,path,initialSchema,seedData:'',databaseExistedAtStartup:true,dbFolder:directory,upgradeDriverCashRouting,installDriverCashQueue,
+ const bindings={scheduleVatraDefault,applyPendingVatraDefault,getDeviceRole:()=> 'writer',installInvoiceHandoffs,db,fs,path,driverCashIndexes,initialSchema,seedData:'',databaseExistedAtStartup:true,dbFolder:directory,upgradeDriverCashRouting,installDriverCashQueue,
   verifyDatabaseFile:(file:string)=>{if(rejectBackup)throw Error('snapshot verification failed');return verifyDatabaseFile(file);},console:{log:()=>{},error:()=>{}}};
  const compiled=ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
  const init=new Function(...Object.keys(bindings),compiled+';return initDb;')(...Object.values(bindings));
@@ -39,7 +39,12 @@ function fixture(rejectBackup=false) {
 
 test('real v26 file upgrades with verified WAL-inclusive pre-migration backup, retains money and opens offline twice',()=>{
  const f=fixture();try {
+  f.db.exec('DROP INDEX idx_cash_created_julian');
   f.init();f.init();
+  for (const index of ['idx_cash_created_julian','idx_cash_root','idx_cash_receipt_driver_date','idx_cash_operation_root']) {
+   assert.ok(f.db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?").get(index), index);
+  }
+  assert.equal(f.db.pragma('integrity_check',{simple:true}),'ok');
   const backups=readdirSync(path.join(f.directory,'backups'));assert.equal(backups.length,1);
   const backup=new Database(path.join(f.directory,'backups',backups[0]),{readonly:true});
   try {

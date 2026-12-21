@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { requireIsoDate } from './businessValidation.ts';
+import { cashCreatedJulian } from './schema.ts';
 
 type SqliteDatabase = Database.Database;
 
@@ -21,6 +22,19 @@ export function getCashTransactionsByDateRange(
   const transactionDate = linked
     ? `CASE WHEN t.driver_cash_root IS NOT NULL THEN c.date ELSE ${localCreatedDate} END`
     : localCreatedDate;
+  // One extra UTC day on either side covers local offsets and DST. Keep
+  // the exact local-day check below for boundary rows and legacy timestamps.
+  // Synced receipts belong to the cash day even if imported months later.
+  const candidates = `
+    SELECT id FROM cash_transactions
+    WHERE ${cashCreatedJulian} BETWEEN julianday(?) - 1 AND julianday(?) + 2
+    UNION ALL
+    SELECT id FROM cash_transactions WHERE ${cashCreatedJulian} IS NULL
+    ${linked ? `UNION ALL
+      SELECT tx.id FROM cash_days day
+      JOIN cash_transactions tx ON tx.cash_day_id = day.id
+      WHERE day.date BETWEEN ? AND ? AND tx.driver_cash_root IS NOT NULL` : ''}
+  `;
   let query = `
     SELECT t.*, ${linked ? 'r.amount_pence AS driver_cash_amount_pence, r.revision AS driver_cash_revision, ds.name AS driver_cash_store_name, dc.name AS driver_cash_company_name,' : ''}
            d.name as driver_name,
@@ -33,9 +47,11 @@ export function getCashTransactionsByDateRange(
     ${linked ? 'LEFT JOIN driver_cash_receipts r ON r.root_id=t.driver_cash_root LEFT JOIN stores ds ON ds.id=r.store_id LEFT JOIN companies dc ON dc.id=r.company_id' : ''}
     LEFT JOIN drivers d ON (t.category = 'driver_collection' AND t.reference_id = d.id)
     LEFT JOIN employees e ON ((t.category = 'direct_sale' OR t.category = 'employee_collection') AND t.reference_id = e.id)
-    WHERE ${transactionDate} BETWEEN ? AND ?
+    WHERE t.id IN (${candidates}) AND ${transactionDate} BETWEEN ? AND ?
   `;
-  const params: Array<string> = [startDate, endDate];
+  const params = [startDate, endDate];
+  if (linked) params.push(startDate, endDate);
+  params.push(startDate, endDate);
 
   if (categoryInput) {
     if (categoryInput === 'driver_collection') {

@@ -25,7 +25,7 @@ test('cash history uses the real local transaction date instead of the stale cas
     ).run().lastInsertRowid);
     connection.prepare(`
       INSERT INTO cash_transactions (cash_day_id, type, category, amount, created_at)
-      VALUES (?, 'IN', 'driver_collection', 25, '2026-08-14 12:00:00')
+      VALUES (?, 'IN', 'driver_collection', 25, datetime('2026-08-14 12:00:00','utc'))
     `).run(dayId);
 
     assert.equal(getCashTransactionsByDateRange(connection, '2026-08-14', '2026-08-14', 'driver_collection').length, 1);
@@ -43,11 +43,11 @@ test('midnight rollover closes the stale day, carries its balance, and moves tod
     ).run().lastInsertRowid);
     connection.prepare(`
       INSERT INTO cash_transactions (cash_day_id, type, category, amount, created_at)
-      VALUES (?, 'IN', 'driver_collection', 100, '2026-07-21 12:00:00')
+      VALUES (?, 'IN', 'driver_collection', 100, datetime('2026-07-21 12:00:00','utc'))
     `).run(oldDayId);
     connection.prepare(`
       INSERT INTO cash_transactions (cash_day_id, type, category, amount, created_at)
-      VALUES (?, 'IN', 'driver_collection', 250, '2026-08-14 12:00:00')
+      VALUES (?, 'IN', 'driver_collection', 250, datetime('2026-08-14 12:00:00','utc'))
     `).run(oldDayId);
 
     const result = rolloverCashDay(connection, '2026-08-14');

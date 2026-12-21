@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import Database from 'better-sqlite3';
 import { initialSchema } from './schema.ts';
-import { getDailyCashReportSnapshot, recordDailyCashReportPrepared } from './dailyCashReport.ts';
+import { getDailyCashSummary, getDailyCashReportSnapshot, recordDailyCashReportPrepared } from './dailyCashReport.ts';
 
 function createDatabase() {
   const connection = new Database(':memory:');
@@ -64,5 +64,34 @@ test('daily cash report supports an empty open day and rejects invalid dates', (
     assert.throws(() => getDailyCashReportSnapshot(connection, '../2026-08-18'), /YYYY-MM-DD/);
   } finally {
     connection.close();
+  }
+});
+
+test('screen summary matches the full cash report including rounding and saved closing balance', () => {
+  const db = createDatabase();
+  try {
+    const now = new Date(2026, 2, 29, 12);
+    const date = '2026-03-29';
+    const summary = () => getDailyCashSummary(db, date, now);
+    assert.equal(summary(), null);
+    assert.throws(() => getDailyCashSummary(db, 'invalid'));
+    db.exec(`
+      INSERT INTO cash_days(id,date,opening_balance) VALUES (1,'2026-03-29',100);
+      INSERT INTO cash_transactions(cash_day_id,type,category,amount,created_at) VALUES
+        (1,'IN','other_collection',1.005,'2026-03-29'),
+        (1,'IN','other_collection',1.005,'2026-03-29'),
+        (1,'OUT','purchase',0.01,'2026-04-02');
+    `);
+    for (const [closed, saved] of [[0, null], [1, null], [1, 88.12], [1, 0], [0, 0]]) {
+      db.prepare('UPDATE cash_days SET is_closed=?, closing_balance=?').run(closed, saved);
+      const report = getDailyCashReportSnapshot(db, date, now);
+      assert.ok(report);
+      const { dayId, isClosed, canReopen, balance } = report;
+      assert.deepEqual(summary(), { dayId, date, isClosed, canReopen, balance });
+      assert.equal(balance, closed && saved !== null ? saved : 102.01);
+      assert.equal(report.transactions.length, 3);
+    }
+  } finally {
+    db.close();
   }
 });

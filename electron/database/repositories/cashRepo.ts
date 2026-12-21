@@ -1,7 +1,7 @@
 import { db } from '../db';
 import { getCashTransactionsByDateRange } from '../cashHistory.ts';
 import { rolloverCashDay } from '../cashDayRollover.ts';
-import { getDailyCashReportSnapshot, recordDailyCashReportPrepared } from '../dailyCashReport.ts';
+import { getDailyCashSummary, getDailyCashReportSnapshot, recordDailyCashReportPrepared } from '../dailyCashReport.ts';
 import {
   addCashTransaction,
   closeCashDayTransaction,
@@ -89,6 +89,8 @@ export const cashRepo = {
       ORDER BY date DESC
     `).all(startDate, endDate) as any[];
   },
+
+  getDailySummary: (date: string) => getDailyCashSummary(db, date),
 
   getDailyReport: (date: string) => {
     return getDailyCashReportSnapshot(db, date);

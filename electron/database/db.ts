@@ -12,7 +12,7 @@ import path from 'path'
 import { app } from 'electron'
 import fs from 'fs'
 import { randomUUID } from 'crypto'
-import { initialSchema, seedData } from './schema'
+import { driverCashIndexes, initialSchema, seedData } from './schema'
 import { createBackupFilename, selectBackupFilesToDelete } from './backupPolicy'
 import { verifyDatabaseFile } from './databaseValidation'
 import { migrateLegacyIdentity } from '../migration/identityMigration'
@@ -180,6 +180,7 @@ export function initDb() {
   
   // 2. Rularea migrărilor de schemă
   runMigrations()
+  db.exec(driverCashIndexes)
   if (getDeviceRole() === 'writer') {
     try {
       applyPendingVatraDefault(db)

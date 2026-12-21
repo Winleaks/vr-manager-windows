@@ -38,7 +38,7 @@ export function DailyCash() {
     setSelectedReport(null);
     Promise.all([
       api.dailyCash.getTransactionsByDateRange(startDate, endDate),
-      startDate === endDate ? api.dailyCash.getDailyReport(startDate) : null,
+      startDate === endDate ? api.dailyCash.getDailyReport(startDate, 'summary') : null,
     ]).then(([rows, report]) => {
       if (current) { setData(rows); setSelectedReport(report); }
     }).catch(() => {
