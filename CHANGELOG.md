@@ -1,3 +1,9 @@
+### VR - Hub Management v0.1.172
+
+- În Șoferi → Active, anunțurile confirmate astăzi rămân vizibile sub cererile active până la miezul nopții, ora Londrei.
+- Pentru fiecare șofer, lista afișează „Am înțeles” și ora confirmării. În Istoric poți consulta și data confirmării.
+- Anunțurile confirmate nu se adaugă la numărul cererilor active.
+
 ### VR - Hub Management v0.1.171
 
 - Facturile, soldurile și încasările se încarcă mai repede în fișa clientului din ambele registre.
