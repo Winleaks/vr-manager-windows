@@ -6,8 +6,8 @@ import {
 } from 'lucide-react';
 import { api } from '../shared/api';
 import {
-  address, isActive, kinds, matches, needsReview, pounds, schedules, stamp, statuses, today, weekdays,
-  type Task, type TaskSnapshot,
+  address, isAcknowledged, isActive, kinds, londonTime, matches, needsReview, pounds, schedules, stamp, taskStatus, today, weekdays,
+  type TaskSnapshot,
 } from '../shared/driverTasks';
 import { PartialBalance, PaymentStatus, TaskDetails } from './driverTasks/TaskDetails';
 import { TaskDialog, type Editor } from './driverTasks/TaskDialog';
@@ -15,7 +15,6 @@ import './driverTasks/styles.css';
 
 const tabs = {active: 'Active', review: 'De verificat', rules: 'Reguli recurente', history: 'Istoric'};
 type Tab = keyof typeof tabs;
-const inTab = (t: Task, tab: Tab) => tab === 'history' || (tab === 'active' ? isActive(t) : needsReview(t));
 
 function useMonitor() {
   const [data, setData] = useState<TaskSnapshot>();
@@ -112,8 +111,14 @@ export function DriverTasks() {
   const names = new Map(data?.drivers.map(d => [d.id, d.name]));
   const stores = new Map(data?.stores.map(s => [s.id, s]));
   const tasks = data?.tasks ?? [];
-  const visible = tasks.filter(t => {
-    if (tab === 'rules' || !inTab(t, tab) || (kind && kind !== t.kind) || (driver && driver !== (t.driver_id || '-'))) return false;
+  const active = tasks.filter(isActive);
+  const review = tasks.filter(needsReview);
+  const currentDay = today();
+  const completed = tasks.filter(t => t.status === 'done' && t.completed_at && today(new Date(t.completed_at)) === currentDay);
+  const acknowledged = completed.filter(isAcknowledged);
+  const rows = tab === 'active' ? [...active, ...acknowledged] : tab === 'review' ? review : tab === 'history' ? tasks : [];
+  const visible = rows.filter(t => {
+    if ((kind && kind !== t.kind) || (driver && driver !== (t.driver_id || '-'))) return false;
     if (day && day !== (t.day ?? today(new Date(t.created_at)))) return false;
     const store = stores.get(t.store_id ?? '');
     return matches(query, t.title, t.note, t.store_name, t.address, t.postcode, t.reason, store?.company, store?.route, names.get(t.driver_id ?? ''));
@@ -123,10 +128,6 @@ export function DriverTasks() {
     return matches(query, r.title, r.note, store?.name, store?.company, store?.address, store?.postcode, store?.route, names.get(store?.driver_id ?? ''));
   }) ?? [];
   const focus = visible.find(t => t.id === selected) ?? visible[0];
-  const active = tasks.filter(isActive);
-  const review = tasks.filter(needsReview);
-  const currentDay = today();
-  const completed = tasks.filter(t => t.status === 'done' && t.completed_at && today(new Date(t.completed_at)) === currentDay);
   const cards = [
     {icon: CircleDashed, label: 'Active', count: active.length, hint: active.filter(t => t.status === 'queued').length + ' programate', color: 'text-cyan-800'},
     {icon: CheckCheck, label: 'Deschise de șofer', count: active.filter(t => t.opened_at).length, hint: 'Dintre cele active', color: 'text-indigo-700'},
@@ -240,7 +241,7 @@ export function DriverTasks() {
               </div>;
             })}
           </div> : <>
-            <p className="text-slate-600 text-sm">{visible.length === 1 ? '1 rezultat' : visible.length + ' rezultate'}{tab === 'history' && ' · Ultimele 30 de zile și toate cererile în curs'}</p>
+            <p className="text-slate-600 text-sm">{visible.length === 1 ? '1 rezultat' : visible.length + ' rezultate'}{tab === 'active' && ' · Cereri active și anunțuri confirmate azi'}{tab === 'history' && ' · Ultimele 30 de zile și toate cererile în curs'}</p>
             <div className="dt-results grid gap-4 items-start">
               <div className="dt-rows max-h-[58vh] overflow-auto">
                 {!visible.length && <p className="text-center p-10">{tab === 'review' ? 'Nicio cerere de verificat.' : 'Nicio cerere pentru selecția curentă.'}</p>}
@@ -249,7 +250,10 @@ export function DriverTasks() {
                     <b>{t.store_name || t.title}</b><small className="line-clamp-2">{t.store_name ? address(t) : t.note}</small>
                     {tab === 'history' && <small>{stamp(t.created_at)}</small>}</span>
                   <span>{names.get(t.driver_id ?? '') ?? 'Nealocată'}<small>{t.opened_at ? 'Deschisă' : t.received_at ? 'Primită' : 'Fără confirmare'}</small></span>
-                  <span><b className={needsReview(t) ? 'text-amber-800' : ''}>{statuses[t.status]}</b>
+                  <span><b className={isAcknowledged(t) ? 'text-emerald-800' : needsReview(t) ? 'text-amber-800' : ''}>{taskStatus(t)}</b>
+                    {isAcknowledged(t) && t.completed_at && <small className="text-emerald-800">
+                      <time dateTime={t.completed_at}>{tab === 'history' ? stamp(t.completed_at) : londonTime(t.completed_at)}</time>
+                    </small>}
                     {t.kind === 'cash' && <small>{pounds(t.paid_pence ?? 0)}{t.amount_pence != null ? ' / ' + pounds(t.amount_pence) : ' · Fără sumă fixă'}</small>}
                     <PartialBalance task={t}/>
                     <PaymentStatus task={t}/></span>

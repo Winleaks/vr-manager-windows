@@ -43,6 +43,9 @@ export type TaskCommand = {action: 'snapshot'; day?: string} | (Change & {operat
 
 const london = {timeZone: 'Europe/London'};
 export const today = (date = new Date()) => date.toLocaleDateString('en-CA', london);
+export const londonTime = (at: string) => new Date(at).toLocaleTimeString('ro-RO', {
+  ...london, hour: '2-digit', minute: '2-digit',
+});
 export const stamp = (at: string | number) => new Date(at).toLocaleString('ro-RO', {
   ...london, day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
 });
@@ -74,6 +77,13 @@ export function needsReview(task: Task) {
 }
 export function isActive(task: Task) {
   return task.status === 'queued' || task.status === 'open';
+}
+
+export function isAcknowledged(task: Task) {
+  return task.kind === 'announcement' && task.status === 'done';
+}
+export function taskStatus(task: Task) {
+  return isAcknowledged(task) ? 'Am înțeles' : statuses[task.status];
 }
 
 // Keep the operation ID through retries, including a lost response after commit.

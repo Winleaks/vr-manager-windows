@@ -156,6 +156,37 @@ async function test() {
   fail = false;
   fireEvent(window, new window.Event('online'));
   await waitFor(() => assert.ok(!screen.queryByText(/Datele afișate pot fi vechi/)));
+  await click('Active');
+  const now = new Date();
+  const at = now.toISOString();
+  const earlier = new Date(now.getTime() - 48 * 3600000).toISOString();
+  const notice = {id:'notice', title:'Anunț test', kind:'announcement', driver_id:'d1',
+    schedule:'now', status:'open', created_at:earlier, opened_at:at};
+  snapshot.tasks.push(notice);
+  await click('Actualizează');
+  await screen.findByRole('button',{name:/Anunț test/});
+  await click(/Anunț test/);
+  assert.equal(screen.queryByText('Am înțeles'), null);
+  Object.assign(notice, {status:'done', completed_at:at});
+  snapshot.tasks.push({...notice,id:'other',driver_id:'d2'},
+    {...notice,id:'past',title:'Anunț vechi',completed_at:earlier},
+    {...notice,id:'task',kind:'task',title:'Sarcină rezolvată'});
+  snapshot.history.push({task_id:'notice',event:'done',at,driver_id:'d1'});
+  signal();
+  const time = now.toLocaleTimeString('ro-RO',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit'});
+  const rows = await screen.findAllByRole('button',{name:/Anunț test.*Am înțeles/});
+  assert.equal(rows.length,2);
+  for (const row of rows) assert.equal(row.querySelector('time').textContent,time);
+  assert.equal(rows[0].getAttribute('aria-pressed'),'true');
+  assert.equal(screen.queryByText('Anunț vechi'),null);
+  assert.equal(screen.queryByText('Sarcină rezolvată'),null);
+  const noticeDetails = within(screen.getByLabelText('Detalii cerere'));
+  assert.ok(noticeDetails.getByText('Am înțeles',{selector:'dt'}).nextElementSibling.textContent.includes(time));
+  assert.ok(noticeDetails.getByText('Am înțeles',{selector:'li b'}));
+  assert.equal(noticeDetails.queryByText('Modifică'),null);
+  await click('Istoric');
+  assert.ok(screen.getByRole('button',{name:/Anunț vechi.*Am înțeles/}));
+  assert.ok(screen.getByRole('button',{name:/Sarcină rezolvată.*Finalizată/}));
   console.log('OK: Viewer, Writer, bulk cash, retry, purchases, review, reschedule, recurring rules, edit, cancel, close, reconnect');
 }
 test().then(() => process.exit(0)).catch(err => {console.error(String(err).slice(0,1200),err.stack?.slice(-400));process.exit(1);});

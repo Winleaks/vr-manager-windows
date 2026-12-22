@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, CalendarClock, Check, Pencil, X } from 'lucide-react';
 import {
-  address, isActive, isConflict, kinds, pounds, schedules, stamp, statuses,
+  address, isAcknowledged, isActive, isConflict, kinds, pounds, schedules, stamp, statuses, taskStatus,
   type Task, type TaskEvent,
 } from '../../shared/driverTasks';
 import type { Editor } from './TaskDialog';
@@ -35,7 +35,7 @@ export function TaskDetails({task, names, history, edit}: {
   const timeline = history.filter(event => event.task_id === task.id);
   return <aside className="dt-panel p-5 space-y-4" aria-label="Detalii cerere">
     <header>
-      <small>{kinds[task.kind]} · {statuses[task.status]}</small>
+      <small>{kinds[task.kind]} · {taskStatus(task)}</small>
       <h2 className="text-xl">{task.title}</h2>
       <p>{names.get(task.driver_id ?? '') ?? 'Fără șofer alocat'} · {task.schedule === 'date' ? '' : schedules[task.schedule]} {task.day?.split('-').reverse().join('.')}</p>
     </header>
@@ -65,7 +65,7 @@ export function TaskDetails({task, names, history, edit}: {
       </Link>}
     </div>}
     <dl className="dt-facts">
-      {([['Creată', task.created_at], ['Primită', task.received_at], ['Deschisă', task.opened_at], ['Rezolvată', task.completed_at]] as const)
+      {([['Creată', task.created_at], ['Primită', task.received_at], ['Deschisă', task.opened_at], [isAcknowledged(task) ? 'Am înțeles' : 'Rezolvată', task.completed_at]] as const)
         .map(([key, at]) => <div className="contents" key={key}><dt>{key}</dt><dd>{at ? stamp(at) : '—'}</dd></div>)}
     </dl>
     {isActive(task) && <div className="flex flex-wrap gap-2">
@@ -82,7 +82,7 @@ export function TaskDetails({task, names, history, edit}: {
       <ol className="ml-2 pl-4 border-l border-cyan-200 space-y-4">
         {timeline.map((entry, i) => <li key={i} className="relative">
           <span className="absolute -left-[1.34rem] top-1.5 w-2 h-2 rounded-full bg-cyan-700"/>
-          <b>{audit[entry.event] ?? entry.event}</b> {names.get(entry.driver_id ?? '')}
+          <b>{entry.event === 'done' && task.kind === 'announcement' ? 'Am înțeles' : audit[entry.event] ?? entry.event}</b> {names.get(entry.driver_id ?? '')}
           <small>{stamp(entry.at)}{entry.paid_pence != null && task.kind === 'cash' && ' · încasat ' + pounds(entry.paid_pence)}</small>
           {entry.reason && <p>{entry.reason}</p>}
         </li>)}
