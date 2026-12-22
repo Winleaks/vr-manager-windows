@@ -799,3 +799,18 @@ test('targeted reads preserve document, payment and credit visibility for pendin
     assert.throws(()=>documentSyncStatus(lookup),/Vizibilitatea/);
   } finally { db.close(); }
 });
+
+test('billing keeps non-orderable variants distinct and retires only missing products', () => {
+  const { db, repo } = fixture();
+  try {
+    const visible = { id: 'a', name: 'Bread', variantLabel: '500g', available: true, priceStandard: 3, displayOrder: 1 };
+    const hidden = { ...visible, id: 'b', variantLabel: '700g', available: false };
+    repo.syncProductsFromVrBaker([visible, hidden]);
+    const states = () => db.prepare('SELECT supabase_product_id, available FROM cloud_products ORDER BY id').raw().all();
+    assert.deepEqual(states(), [['a', 1], ['b', 1]]);
+    repo.syncProductsFromVrBaker([hidden]);
+    assert.deepEqual(states(), [['a', 0], ['b', 1]]);
+    repo.syncProductsFromVrBaker([{ ...visible, available: false }, hidden]);
+    assert.deepEqual(states(), [['a', 1], ['b', 1]]);
+  } finally { db.close(); }
+});

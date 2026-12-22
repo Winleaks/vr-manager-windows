@@ -35,6 +35,9 @@ test('daily table reconciles corrected lots and mapped manual quantities by prod
   const entry: ManualProduction = {production_date:day,finished_product_id:1,external_product_id:'a',
     product_name:'Plăcintă',production_unit:'BUC',quantity_produced:2,notes:'Schimb 1'};
   assert.equal(productionRows(day, report, [])[0].quantity,81);
+  const hidden = {...report, products:[{...product, active:false}]};
+  assert.equal(productionRows(day, hidden, [{...entry,active:0}])[0].quantity,83);
+  assert.equal(productionRows(day, undefined, [{...entry,active:0}])[0].quantity,2);
   const rows = productionRows(day, report, [entry,{...entry,production_unit:'kg'}, {...entry,external_product_id:null},
     {...entry,production_date:'2026-12-01'}]);
   assert.equal(rows.length,3);

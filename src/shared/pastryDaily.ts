@@ -82,7 +82,6 @@ export function productionRows(day: string, report: PastryReport | undefined, ma
     const units = new Map(report.products.map(product => [product.id, product.stockUnit]));
     for (const group of dailyProductTotals(report.lots)) {
       const p=catalog.get(group.product);
-      if(p?.active===false) continue;
       if (group.qty > 0 || report.edits?.some(edit => edit.product===group.product)) add('catalog:' + group.product, p?pastryName(p):group.label, units.get(group.product) || 'buc', group.qty, true,null,p?.displayOrder??undefined);
     }
   }
@@ -91,7 +90,6 @@ export function productionRows(day: string, report: PastryReport | undefined, ma
     const sku=entry.external_product_id;
     const family=sku && (report?.aliases?.[sku]??sku);
     const p=family?catalog.get(family):undefined;
-    if(p?.active===false || (!p && entry.active===0)) continue;
     const id = family ? 'catalog:' + family : 'local:' + entry.finished_product_id;
     const inGrams=p?.stockUnit==='g';
     const amount=inGrams && entry.production_unit.toLowerCase()==='kg' ? entry.quantity_produced*1000 : entry.quantity_produced;

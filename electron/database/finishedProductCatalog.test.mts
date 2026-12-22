@@ -1,3 +1,4 @@
+import { createProductionTransaction } from './repositories/inventoryTransactions.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Database from 'better-sqlite3';
@@ -136,4 +137,24 @@ test('duplicate external products are rejected before local catalog changes', ()
   } finally {
     connection.close();
   }
+});
+
+test('products hidden from ordering can be produced and reactivated without losing history', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(initialSchema);
+    const hidden = product({ id: breadId, name: 'Bread', available: false });
+    syncFinishedProductCatalog(db, [hidden]);
+    const row = db.prepare('SELECT id FROM finished_products WHERE is_active = 1').get() as { id: number };
+    db.prepare('INSERT INTO recipes (finished_product_id, batch_size) VALUES (?, 1)').run(row.id);
+    db.exec(`INSERT INTO raw_materials (name, unit, current_stock) VALUES ('Făină', 'kg', 20);
+      INSERT INTO recipe_items (recipe_id, raw_material_id, quantity) VALUES (1, 1, 1);`);
+    createProductionTransaction(db, row.id, 12, '2026-12-01', '');
+    syncFinishedProductCatalog(db, [product({ id: cakeId, name: 'Cake' })]);
+    syncFinishedProductCatalog(db, [hidden]);
+    assert.deepEqual(db.prepare(`SELECT fp.id, fp.is_active, fp.current_stock, p.quantity_produced
+      FROM finished_products fp JOIN recipes r ON r.finished_product_id = fp.id
+      JOIN productions p ON p.finished_product_id = fp.id`).all(),
+      [{ id: row.id, is_active: 1, current_stock: 12, quantity_produced: 12 }]);
+  } finally { db.close(); }
 });

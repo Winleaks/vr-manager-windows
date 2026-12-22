@@ -70,7 +70,7 @@ export default function Production() {
     const localOptions = catalog.products.filter(fp =>
       !snapshot?.report.aliases?.[fp.external_product_id] && !fp.pastry_product_id && !pastryOptions.has(fp.external_product_id));
     return [
-      ...products.filter(p => p.active !== false).map(p => ({value:'pastry:'+p.id,label:pastryName(p),unit:p.stockUnit,order:p.displayOrder})),
+      ...products.map(p => ({value:'pastry:'+p.id,label:pastryName(p),unit:p.stockUnit,order:p.displayOrder})),
       ...localOptions.map(p => ({value:String(p.id),label:p.name,unit:p.production_unit,order:p.display_order})),
     ].sort((a,b) => (a.order??Infinity)-(b.order??Infinity)||a.label.localeCompare(b.label,'ro'));
   }, [catalog, snapshot]);

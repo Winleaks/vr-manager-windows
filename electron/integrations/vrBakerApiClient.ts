@@ -379,11 +379,24 @@ export class VrBakerApiClient {
   }
 
   async fetchProducts() {
-    const data = await this.request<unknown[]>('products.list', { available: true, limit: 1000 });
-    if (!Array.isArray(data)) throw new Error('Catalogul VR Baker este invalid.');
-    if (data.length === 0) throw new Error('Catalogul VR Baker este gol; produsele locale nu au fost modificate.');
-    if (data.length >= 1000) throw new Error('Catalogul VR Baker a atins limita API; sincronizarea a fost oprită pentru a evita un import incomplet.');
-    return data.map(parseProduct);
+    // products.list filters by exact availability, defaulting to orderable only.
+    const groups = await Promise.all([true, false].map(async available => {
+      const data = await this.request<unknown[]>('products.list', { available, limit: 1000 });
+      if (!Array.isArray(data)) throw new Error('Catalogul VR Baker este invalid.');
+      if (data.length >= 1000) throw new Error('Catalogul VR Baker a atins limita API; sincronizarea a fost oprită pentru a evita un import incomplet.');
+      return data.map(value => {
+        if (requireRecord(value, 'Produsul VR Baker').available !== available) {
+          throw new Error('Disponibilitatea produselor VR Baker este inconsistentă. Reia sincronizarea.');
+        }
+        return parseProduct(value);
+      });
+    }));
+    const products = groups.flat();
+    if (!products.length) throw new Error('Catalogul VR Baker este gol; produsele locale nu au fost modificate.');
+    if (new Set(products.map(product => product.id)).size !== products.length) {
+      throw new Error('Catalogul VR Baker conține produse duplicate. Reia sincronizarea.');
+    }
+    return products;
   }
 
   async fetchInvoicePrices(storeIdInput: string) {

@@ -101,6 +101,7 @@ export function syncFinishedProductCatalog(
     let updated = 0;
     let linked = 0;
 
+    // Membership in the full catalog enables internal use, regardless of client ordering.
     for (const product of products) {
       let local = connection.prepare(
         'SELECT id, name FROM finished_products WHERE external_product_id = ?',
@@ -115,7 +116,7 @@ export function syncFinishedProductCatalog(
         connection.prepare(`
           UPDATE finished_products
           SET name = ?, name_ro = ?, production_unit = ?, external_product_id = ?, catalog_source = 'vrbaker',
-              source_category = ?, standard_price = ?, display_order = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP
+              source_category = ?, standard_price = ?, display_order = ?, is_active = 1, updated_at = CURRENT_TIMESTAMP
           WHERE id = ?
         `).run(
           name,
@@ -125,7 +126,6 @@ export function syncFinishedProductCatalog(
           product.category,
           product.priceStandard,
           product.displayOrder,
-          product.available ? 1 : 0,
           local.id,
         );
         updated += 1;
@@ -133,8 +133,8 @@ export function syncFinishedProductCatalog(
         connection.prepare(`
           INSERT INTO finished_products
             (name, name_ro, production_unit, external_product_id, catalog_source, source_category, standard_price, display_order, is_active)
-          VALUES (?, ?, ?, ?, 'vrbaker', ?, ?, ?, ?)
-        `).run(name, romanianDisplayName(product), product.unit, product.id, product.category, product.priceStandard, product.displayOrder, product.available ? 1 : 0);
+          VALUES (?, ?, ?, ?, 'vrbaker', ?, ?, ?, 1)
+        `).run(name, romanianDisplayName(product), product.unit, product.id, product.category, product.priceStandard, product.displayOrder);
         created += 1;
       }
     }

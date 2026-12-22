@@ -65,7 +65,7 @@ export function PastryEdit({initial,product,manual,close,refresh}:{initial:Pastr
       {product&&<p>Patiserie: {from?.qty} {productionUnit(source.products.find(p=>p.id===product)?.stockUnit)}{manual>0&&' · Înregistrat manual: '+manual}</p>}
       <fieldset disabled={busy} className="space-y-3">
         <label className="block">Produs și variantă<select className={field} required value={id} disabled={action==='cancel'} onChange={e=>setId(e.target.value)}>
-          <option value="">Alege produsul</option>{source.products.filter(p=>p.active!==false).map(p=><option key={p.id} value={p.id}>{pastryName(p)}</option>)}</select></label>
+          <option value="">Alege produsul</option>{source.products.map(p=><option key={p.id} value={p.id}>{pastryName(p)}</option>)}</select></label>
         {product&&<label className="block">Ziua producției<input className={field} required type="date" max={shiftDate(initial.officeLastDay??initial.activeDay,-1)} disabled={action==='cancel'} value={day} onChange={e=>setDay(e.target.value)}/></label>}
         {action!=='cancel'&&<label className="block">Total corectat ({productionUnit(source.products.find(p=>p.id===id)?.stockUnit)})<NumericInput className={field} required integer min={1} value={qty} onValueChange={setQty}/></label>}
         {moved&&to&&qty&&<p>Total la destinație: {to.qty+Number(qty)} {productionUnit(target?.products.find(p=>p.id===id)?.stockUnit)}</p>}

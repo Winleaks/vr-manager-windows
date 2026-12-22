@@ -138,3 +138,21 @@ test('routes every pastry declaration through the Writer action and retains its 
     await client.request('pastry.edit',declaration,declaration.request);
   }
 });
+
+test('internal catalog includes both ordering states and rejects partial or inconsistent responses', async () => {
+  const bread = { id: '11111111-1111-4111-8111-111111111111', name: 'Bread', available: true };
+  const cake = { id: '22222222-2222-4222-8222-222222222222', name: 'Cake', available: false };
+  const fetch = (visible: unknown, hidden: unknown) => new VrBakerApiClient(TOKEN, {
+    maxAttempts: 1,
+    fetchImpl: async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.action, 'products.list');
+      return Response.json({ success: true, data: body.available ? visible : hidden });
+    },
+  }).fetchProducts();
+  assert.deepEqual((await fetch([bread], [cake])).map(p => p.id), [bread.id, cake.id]);
+  assert.deepEqual((await fetch([], [cake])).map(p => p.id), [cake.id]);
+  await assert.rejects(fetch([bread], null), /invalid/);
+  await assert.rejects(fetch([bread], [bread]), /inconsistent/);
+  await assert.rejects(fetch([bread], [{ ...bread, available: false }]), /duplicate/);
+});

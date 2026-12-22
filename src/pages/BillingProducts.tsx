@@ -91,7 +91,7 @@ export function BillingProducts() {
                   <th className="px-6 py-4 font-medium">Denumire produs</th>
                   <th className="px-6 py-4 font-medium">Unitate (Unit)</th>
                   <th className="px-6 py-4 font-medium text-right">Standard Price</th>
-                  <th className="px-6 py-4 font-medium text-center">Available</th>
+                  <th className="px-6 py-4 font-medium text-center">Disponibil la facturare</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

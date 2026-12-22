@@ -1,3 +1,9 @@
+### VR - Hub Management v0.1.173
+
+- Istoricul producției și raportul zilnic includ și produsele dezactivate pentru comenzi. Acestea pot fi selectate la înregistrări și corecții.
+- Produsele ascunse la comenzi rămân în catalogul intern pentru stocuri, rețete, vânzări și facturare. În Produse finite, apasă „Actualizează produse” pentru a readuce articolele ascunse anterior.
+- Variantele cu același nume și identificatori diferiți rămân separate la facturare.
+
 ### VR - Hub Management v0.1.172
 
 - În Șoferi → Active, anunțurile confirmate astăzi rămân vizibile sub cererile active până la miezul nopții, ora Londrei.

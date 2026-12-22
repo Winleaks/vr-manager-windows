@@ -768,7 +768,7 @@ export function syncProductsFromVrBaker(products: VrBakerProduct[]) {
   }
   return db.transaction(() => {
     const findByExternalId = db.prepare('SELECT id FROM cloud_products WHERE supabase_product_id = ?');
-    const findByName = db.prepare('SELECT id FROM cloud_products WHERE LOWER(name) = LOWER(?)');
+    const findByName = db.prepare('SELECT id FROM cloud_products WHERE supabase_product_id IS NULL AND LOWER(name) = LOWER(?)');
     const update = db.prepare(`
       UPDATE cloud_products
       SET name = ?, name_ro = ?, variant_label = ?, unit = ?, category = ?, price_standard = ?, available = ?, display_order = ?, supabase_product_id = ?, updated_at = CURRENT_TIMESTAMP
@@ -787,7 +787,7 @@ export function syncProductsFromVrBaker(products: VrBakerProduct[]) {
         product.unit || null,
         product.category || null,
         product.priceStandard,
-        product.available ? 1 : 0,
+        1, // Internal billing includes products hidden from customer ordering.
         product.displayOrder,
       ] as const;
       if (local) update.run(...values, product.id, local.id);
