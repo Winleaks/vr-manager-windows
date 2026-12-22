@@ -11,9 +11,15 @@ export function registerFinishedProductHandlers() {
     return finishedProductRepo.getById(id);
   });
 
+  handleTrustedIpc('refresh-product-catalog', async () => {
+    try { return Boolean(await syncVrBakerCatalog(true)); }
+    catch { return false; } // Keep the local catalog and retry on the next scheduled refresh.
+  });
+
   handleTrustedIpc('sync-finished-products', async () => {
     try {
       const syncResult = await syncVrBakerCatalog();
+      if (!syncResult) throw new Error('Reia actualizarea catalogului.');
       const result = syncResult.finishedProducts;
       return {
         success: true,

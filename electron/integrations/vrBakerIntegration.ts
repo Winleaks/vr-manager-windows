@@ -24,15 +24,37 @@ export function createVrBakerClient(tokenOverride?: string) {
   return new VrBakerApiClient(token, { assertCurrent: () => assertWriter(connection) });
 }
 
-export async function syncVrBakerCatalog() {
-  const connection = db;
+type CatalogRun = { connection: typeof db; automatic: boolean };
+let pending: { run: CatalogRun; promise: ReturnType<typeof importCatalog> } | undefined;
+let applied: { connection: typeof db; snapshot: string } | undefined;
+
+async function importCatalog(run: CatalogRun) {
+  const { connection } = run;
   const products = await createVrBakerClient().fetchProducts();
   assertWriter(connection);
-  return connection.transaction(() => ({
+  const snapshot = JSON.stringify(products);
+  if (run.automatic && applied?.connection === connection && applied.snapshot === snapshot) return null;
+  const result = connection.transaction(() => ({
     received: products.length,
-    finishedProducts: finishedProductRepo.syncFromVrBaker(products),
-    billingProducts: billingRepo.syncProductsFromVrBaker(products),
+    finishedProducts: finishedProductRepo.syncFromVrBaker(products, run.automatic),
+    billingProducts: billingRepo.syncProductsFromVrBaker(products, run.automatic),
   }))();
+  applied = { connection, snapshot };
+  return result;
+}
+
+export async function syncVrBakerCatalog(automatic = false) {
+  assertWriter(db);
+  if (pending?.run.connection === db) {
+    // A manual request upgrades an in-flight refresh to full reconciliation.
+    if (!automatic) pending.run.automatic = false;
+    return pending.promise;
+  }
+  const run = { connection: db, automatic };
+  const promise = importCatalog(run);
+  pending = { run, promise };
+  try { return await promise; }
+  finally { if (pending?.run === run) pending = undefined; }
 }
 
 export async function syncVrBakerEntities() {

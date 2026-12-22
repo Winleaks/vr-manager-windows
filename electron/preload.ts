@@ -31,6 +31,7 @@ export const desktopApi = {
   finishedProducts: {
     getAll: () => ipcRenderer.invoke('get-finished-products'),
     getById: (id: number) => ipcRenderer.invoke('get-finished-product', id),
+    refreshCatalog: (): Promise<boolean> => ipcRenderer.invoke('refresh-product-catalog'),
     syncFromVrBaker: () => ipcRenderer.invoke('sync-finished-products'),
   },
   recipes: {

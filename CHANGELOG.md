@@ -1,3 +1,9 @@
+### VR - Hub Management v0.1.174
+
+- Calculatorul principal actualizează automat produsele la pornire, la revenirea conexiunii și la fiecare 15 minute. Dacă nu există conexiune, ultima listă rămâne disponibilă.
+- În „Înregistrează producție”, caută produsul după denumire sau variantă, cu sau fără diacritice. Variantele care folosesc același stoc apar împreună.
+- Butonul „Actualizează produse” rămâne disponibil pentru sincronizare imediată.
+
 ### VR - Hub Management v0.1.173
 
 - Istoricul producției și raportul zilnic includ și produsele dezactivate pentru comenzi. Acestea pot fi selectate la înregistrări și corecții.

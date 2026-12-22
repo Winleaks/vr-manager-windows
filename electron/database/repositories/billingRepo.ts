@@ -761,7 +761,7 @@ export function getCloudProducts() {
   `).all();
 }
 
-export function syncProductsFromVrBaker(products: VrBakerProduct[]) {
+export function syncProductsFromVrBaker(products: VrBakerProduct[], automatic = false) {
   if (!Array.isArray(products) || products.length > 1000) throw new Error('Catalogul VR Baker este prea mare.');
   if (new Set(products.map((product) => product.id)).size !== products.length) {
     throw new Error('Catalogul VR Baker conține produse duplicate.');
@@ -793,6 +793,8 @@ export function syncProductsFromVrBaker(products: VrBakerProduct[]) {
       if (local) update.run(...values, product.id, local.id);
       else insert.run(product.id, ...values);
     }
+    // Leave retirements and historical document ordering to explicit reconciliation.
+    if (automatic) return products.length;
     if (products.length > 0) {
       const placeholders = products.map(() => '?').join(', ');
       db.prepare(`

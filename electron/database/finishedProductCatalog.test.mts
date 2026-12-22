@@ -158,3 +158,15 @@ test('products hidden from ordering can be produced and reactivated without losi
       [{ id: row.id, is_active: 1, current_stock: 12, quantity_produced: 12 }]);
   } finally { db.close(); }
 });
+
+test('automatic refresh keeps unmatched manual and absent remote products active',()=>{
+  const db=new Database(':memory:');
+  try {
+    db.exec(initialSchema);
+    db.exec("INSERT INTO finished_products(name,current_stock) VALUES ('Local',7)");
+    syncFinishedProductCatalog(db,[product({id:breadId,name:'Bread'})],true);
+    syncFinishedProductCatalog(db,[product({id:cakeId,name:'Cake',available:false})],true);
+    assert.deepEqual(db.prepare('SELECT name FROM finished_products WHERE is_active=1 ORDER BY id').pluck().all(),['Local','Bread','Cake']);
+    assert.equal(db.prepare("SELECT current_stock FROM finished_products WHERE name='Local'").pluck().get(),7);
+  } finally {db.close();}
+});

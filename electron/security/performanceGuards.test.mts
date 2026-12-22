@@ -233,3 +233,43 @@ test('sync overview retains independent errors, pending states and role boundari
   visibility=true;
   assert.equal((await read()).financial.writer,false);
 });
+
+test('background product sync shares requests, skips unchanged writes and retries after failure', async () => {
+  assert.equal(isChannelAllowedForRole('viewer','refresh-product-catalog'),false);
+  let role='viewer', requests=0, offline=false, failWrite=false;
+  const writes:boolean[]=[];
+  const database={db:{open:true,transaction:(work:()=>unknown)=>work}};
+  const integration=load('../integrations/vrBakerIntegration.ts',{
+    '../database/db':database,'../device/deviceRole':{getDeviceRole:()=>role},
+    '../database/repositories/billingRepo':{syncProductsFromVrBaker:(_:unknown,auto:boolean)=>{
+      if(failWrite)throw Error('rollback');
+      writes.push(auto);
+    }},
+    '../database/repositories/finishedProductRepo':{finishedProductRepo:{syncFromVrBaker:()=>({})}},
+    './vrBakerCredentials':{getVrBakerApiToken:()=>'test'},
+    './vrBakerApiClient':{VrBakerApiClient:class {
+      async fetchProducts(){requests++;if(offline)throw Error('offline');return [{id:'a'}];}
+    }},
+    electron:{},'node:path':{},'node:crypto':{},'./billingPublisher':{},'./entityRepairCoordinator':{},
+  });
+  const refresh=()=>integration.syncVrBakerCatalog(true);
+  await assert.rejects(refresh(),/rolul/);
+  assert.equal(requests,0);
+  role='writer';
+  offline=true;
+  await assert.rejects(refresh(),/offline/);
+  offline=false;
+  failWrite=true;
+  await assert.rejects(refresh(),/rollback/);
+  failWrite=false;
+  await Promise.all([refresh(),refresh()]);
+  assert.equal(requests,3);
+  assert.deepEqual(writes,[true]);
+  assert.equal(await refresh(),null);
+  assert.deepEqual(writes,[true]);
+  await Promise.all([refresh(),integration.syncVrBakerCatalog()]);
+  assert.deepEqual(writes,[true,false]);
+  database.db={...database.db};
+  await refresh();
+  assert.deepEqual(writes,[true,false,true]);
+});

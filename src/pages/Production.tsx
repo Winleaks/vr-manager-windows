@@ -10,6 +10,10 @@ import { Plus, RefreshCw, Factory } from 'lucide-react';
 import { pastryName, productionRows, shiftDate, type ManualProduction, type OfficeSnapshot } from '../shared/pastryDaily';
 import { NumericInput } from '../components/NumericInput';
 
+function searchText(text: string) {
+  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
 export default function Production() {
   const [productions, setProductions] = useState<ManualProduction[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -60,19 +64,29 @@ export default function Production() {
     setSelectedDay(value || officeProductionDay());
   }
   const [notes, setNotes] = useState('');
-  const [items, setItems] = useState([{ finished_product_id: '', quantity_produced: '1' }]);
+  const [items, setItems] = useState([{ finished_product_id: '', quantity_produced: '1', search: '' }]);
 
   const {catalog, failed: catalogFailed, retry} = useProductCatalog('production', isModalOpen);
   const choices = React.useMemo(() => {
     if (!catalog) return [];
     const products = snapshot?.report.products ?? [];
-    const pastryOptions = new Set(products.map(p => p.id));
-    const localOptions = catalog.products.filter(fp =>
-      !snapshot?.report.aliases?.[fp.external_product_id] && !fp.pastry_product_id && !pastryOptions.has(fp.external_product_id));
-    return [
-      ...products.map(p => ({value:'pastry:'+p.id,label:pastryName(p),unit:p.stockUnit,order:p.displayOrder})),
-      ...localOptions.map(p => ({value:String(p.id),label:p.name,unit:p.production_unit,order:p.display_order})),
-    ].sort((a,b) => (a.order??Infinity)-(b.order??Infinity)||a.label.localeCompare(b.label,'ro'));
+    const options = products.map(p => ({
+      value:'pastry:'+p.id, label:pastryName(p), unit:p.stockUnit, order:p.displayOrder,
+      terms:searchText(pastryName(p)),
+    }));
+    const families = new Map(options.map(option => [option.value.slice(7), option]));
+    for (const fp of catalog.products) {
+      const mapped = snapshot?.report.aliases?.[fp.external_product_id] || fp.pastry_product_id;
+      const family = families.get(mapped || fp.external_product_id);
+      const terms = searchText([fp.name_ro, fp.name].filter(Boolean).join(' '));
+      if (family) {
+        family.terms += ' ' + terms;
+        continue;
+      }
+      // Never post a managed product as a local recipe when its report is missing.
+      if (!mapped) options.push({value:String(fp.id), label:fp.name_ro || fp.name, unit:fp.production_unit, order:fp.display_order, terms});
+    }
+    return options.sort((a,b) => (a.order??Infinity)-(b.order??Infinity)||a.label.localeCompare(b.label,'ro'));
   }, [catalog, snapshot]);
   const hasPastry=items.some(item=>item.finished_product_id.startsWith('pastry:'));
   const [saveError,setSaveError]=useState('');
@@ -106,6 +120,10 @@ export default function Production() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!catalog) return;
+    if (items.some(item => !choices.some(p => p.value === item.finished_product_id))) {
+      setSaveError('Verifică produsele selectate. Lista a fost actualizată.');
+      return;
+    }
     const validItems = items.filter(i => i.finished_product_id);
     if (validItems.length === 0) {
       notify("Selectați cel puțin un produs finit!");
@@ -162,7 +180,8 @@ export default function Production() {
             onClick={() => {
               setProductionDate(day);
               setNotes('');setSaveError('');
-              setItems([{ finished_product_id: '', quantity_produced: '1' }]);
+              setItems([{ finished_product_id: '', quantity_produced: '1', search: '' }]);
+              if (!snapshot || reportError) void read();
               setIsModalOpen(true);
             }}
             className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700 disabled:opacity-50">
@@ -228,33 +247,46 @@ export default function Production() {
                 />
               </div>
 
+              {(!snapshot || reportError || !snapshot.online) && <div role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+                {reportError || (!snapshot ? 'Se încarcă produsele de patiserie…' : 'Lista de patiserie este offline. Reconectează calculatorul pentru înregistrare.')}
+                <button type="button" className="ml-2 underline" onClick={() => void read()}>Reîncarcă lista</button>
+              </div>}
               <div className="space-y-3">
                 <div className="flex justify-between items-center">
                   <label className="block text-sm font-medium text-slate-700">Produse Fabricate</label>
                   <button
                     type="button"
-                    onClick={() => setItems([...items, { finished_product_id: '', quantity_produced: '1' }])}
+                    onClick={() => setItems([...items, { finished_product_id: '', quantity_produced: '1', search: '' }])}
                     className="text-blue-600 hover:text-blue-700 text-sm font-medium flex items-center gap-1"
                   >
                     <Plus size={16} /> Adaugă produs
                   </button>
                 </div>
 
-                {items.map((item, index) => (
+                {items.map((item, index) => {
+                  const words = searchText(item.search).split(' ');
+                  const matches = choices.filter(p => words.every(word => p.terms.includes(word)));
+                  return (
                   <div key={index} className="flex gap-3 items-end p-3 bg-slate-50 border border-slate-100 rounded-lg">
-                    <div className="flex-1">
-                      <select
+                    <div className="min-w-0 flex-1">
+                      <input type="search" placeholder="Caută produs sau variantă" aria-label={`Caută produsul ${index+1}`}
+                        className="mb-2 w-full rounded-lg border border-slate-300 p-2 text-sm"
+                        value={item.search} onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }}
+                        onChange={e => setItems(items.map((row,i) => i === index
+                          ? {...row, search:e.target.value, finished_product_id:''} : row))} />
+                      <select aria-label={`Produs fabricat ${index+1}`}
+                        size={item.search && matches.length ? Math.min(matches.length+1,5) : 1}
                         required
                         value={item.finished_product_id}
                         onChange={e => {
                           const newItems = [...items];
-                          newItems[index].finished_product_id = e.target.value;
+                          newItems[index] = {...item, finished_product_id:e.target.value, search:''};
                           setItems(newItems);
                         }}
                         className="w-full border border-slate-300 rounded-lg p-2 focus:ring-2 focus:ring-blue-500 outline-none bg-white text-sm"
                       >
-                        <option value="">-- Produs --</option>
-                        {choices.map(p=><option key={p.value} value={p.value}>{p.label} ({productionUnit(p.unit)})</option>)}
+                        <option value="">{matches.length ? '-- Produs --' : 'Niciun produs găsit'}</option>
+                        {matches.map(p=><option key={p.value} value={p.value}>{p.label} ({productionUnit(p.unit)})</option>)}
                       </select>
                     </div>
                     <div className="w-24">
@@ -282,7 +314,7 @@ export default function Production() {
                       </button>
                     )}
                   </div>
-                ))}
+                );})}
               </div>
 
               <div>

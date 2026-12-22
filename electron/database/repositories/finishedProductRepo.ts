@@ -74,5 +74,5 @@ export const finishedProductRepo = {
     return true;
   },
 
-  syncFromVrBaker: (products: VrBakerProduct[]) => syncFinishedProductCatalog(db, products),
+  syncFromVrBaker: (products: VrBakerProduct[], automatic = false) => syncFinishedProductCatalog(db, products, automatic),
 };

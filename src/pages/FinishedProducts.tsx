@@ -44,6 +44,12 @@ export default function FinishedProducts() {
   }, [loadData]);
 
   useEffect(() => {
+    const reload = () => { void loadData(); };
+    window.addEventListener('product-catalog-updated', reload);
+    return () => window.removeEventListener('product-catalog-updated', reload);
+  }, [loadData]);
+
+  useEffect(() => {
     api.system.getDeviceRole().then(device => setDeviceRole(device.role)).catch(console.error);
   }, []);
 

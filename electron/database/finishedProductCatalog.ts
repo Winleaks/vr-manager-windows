@@ -87,6 +87,7 @@ function findManualMatch(connection: SqliteDatabase, product: VrBakerProduct) {
 export function syncFinishedProductCatalog(
   connection: SqliteDatabase,
   products: VrBakerProduct[],
+  automatic = false,
 ): FinishedProductCatalogSyncResult {
   if (!Array.isArray(products) || products.length > 1000) {
     throw new Error('Catalogul de produse depășește limita permisă.');
@@ -138,6 +139,9 @@ export function syncFinishedProductCatalog(
         created += 1;
       }
     }
+
+    // Background refreshes cannot retire products based on an incomplete upstream snapshot.
+    if (automatic) return { received: products.length, created, updated, linked, archivedManual: 0, deactivatedRemote: 0 };
 
     const archivedManual = Number(connection.prepare(`
       UPDATE finished_products

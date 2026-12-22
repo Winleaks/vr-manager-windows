@@ -88,6 +88,28 @@ import { UpdateModal } from './components/UpdateModal';
 
 export default function App() {
   useEffect(() => {
+    let disposed = false;
+    const refresh = async () => {
+      if (disposed || !navigator.onLine) return;
+      try {
+        const device = await api.system.getDeviceRole();
+        if (disposed || device.role !== 'writer') return;
+        if (await api.finishedProducts.refreshCatalog() && !disposed) {
+          window.dispatchEvent(new Event('product-catalog-updated'));
+        }
+      } catch { /* The local catalog remains usable during reconnection or maintenance. */ }
+    };
+    const startup = window.setTimeout(refresh, 1500);
+    const timer = window.setInterval(refresh, 15 * 60 * 1000);
+    window.addEventListener('online', refresh);
+    return () => {
+      disposed = true;
+      window.clearTimeout(startup);
+      window.clearInterval(timer);
+      window.removeEventListener('online', refresh);
+    };
+  }, []);
+  useEffect(() => {
     const unsubscribe = api.system.onDatabaseReplicaUpdated(() => window.location.reload());
     return () => { unsubscribe(); };
   }, []);

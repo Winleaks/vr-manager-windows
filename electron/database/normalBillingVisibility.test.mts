@@ -808,6 +808,8 @@ test('billing keeps non-orderable variants distinct and retires only missing pro
     repo.syncProductsFromVrBaker([visible, hidden]);
     const states = () => db.prepare('SELECT supabase_product_id, available FROM cloud_products ORDER BY id').raw().all();
     assert.deepEqual(states(), [['a', 1], ['b', 1]]);
+    repo.syncProductsFromVrBaker([hidden], true);
+    assert.deepEqual(states(), [['a', 1], ['b', 1]]);
     repo.syncProductsFromVrBaker([hidden]);
     assert.deepEqual(states(), [['a', 0], ['b', 1]]);
     repo.syncProductsFromVrBaker([{ ...visible, available: false }, hidden]);

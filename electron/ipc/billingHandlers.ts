@@ -471,6 +471,7 @@ export function registerBillingHandlers() {
   handleTrustedIpc('billing:syncProducts', async () => {
     try {
       const result = await syncVrBakerCatalog();
+      if (!result) throw new Error('Reia actualizarea catalogului.');
       return { success: true, message: `${result.received} produse au fost sincronizate o singură dată pentru producție și facturare.` };
     } catch (error) { return { success: false, message: message(error) }; }
   });

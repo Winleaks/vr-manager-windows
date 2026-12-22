@@ -37,6 +37,12 @@ export function BillingProducts() {
   };
 
   useEffect(() => {
+    const reload = () => { void fetchProducts(); };
+    window.addEventListener('product-catalog-updated', reload);
+    return () => window.removeEventListener('product-catalog-updated', reload);
+  }, []);
+
+  useEffect(() => {
     fetchProducts();
   }, []);
 
