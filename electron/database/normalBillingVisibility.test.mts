@@ -82,6 +82,7 @@ test('normal read projection excludes hidden companies from nested reports, invo
     assert.throws(() => repo.readCreditNote(2), /nu există/);
     assert.throws(() => repo.cancelInvoice(2,'Fixture'), /nu este disponibilă/);
     assert.throws(() => repo.recordCompanyPayment({companyId:2}), /nu este disponibilă/);
+    assert.throws(() => repo.transferCredit({companyId:2}), /facturarea normală/);
     assert.throws(() => repo.applyCompanyCredit({companyId:2,invoiceId:2}), /nu este disponibilă/);
     assert.throws(() => repo.issueCreditNote({items:[{invoiceItemId:2}]}), /nu este disponibilă/);
     assert.equal((db.prepare('SELECT SUM(total_amount) AS total FROM invoices').get() as any).total,1000);

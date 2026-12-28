@@ -1,3 +1,4 @@
+import { allocateTransfer, creditPence, validateTransfer, type TransferRequest, type Issuer } from '../creditTransfer.ts';
 import { installCreditTransfers } from './vatraCredit.ts';
 import type Database from 'better-sqlite3';
 import {
@@ -713,7 +714,7 @@ export function getCompanyCreditLedger(connection: SqliteDatabase, companyIdInpu
   const companyId = requirePositiveInteger(companyIdInput, 'Compania');
   const issuerId = issuerIdInput === undefined ? undefined : requirePositiveInteger(issuerIdInput, 'Emitentul');
   const entries = connection.prepare(`
-    SELECT entry.*, bi.legal_name AS issuer_name, bi.code AS issuer_code,
+    SELECT entry.*, EXISTS(SELECT 1 FROM all_credit_transfers t WHERE t.target_entry_id=entry.id) AS transferred, bi.legal_name AS issuer_name, bi.code AS issuer_code,
       (SELECT COALESCE(SUM(app.amount), 0) FROM invoice_credit_applications app WHERE app.credit_entry_id = entry.id AND app.reversed_at IS NULL) AS applied_amount
     FROM company_credit_entries entry JOIN billing_issuers bi ON bi.id = entry.issuer_id
     WHERE entry.company_id = ? AND (? IS NULL OR entry.issuer_id = ?) ORDER BY entry.created_at DESC, entry.id DESC
@@ -723,5 +724,47 @@ export function getCompanyCreditLedger(connection: SqliteDatabase, companyIdInpu
     JOIN company_credit_entries entry ON entry.id = app.credit_entry_id JOIN invoices i ON i.id = app.invoice_id
     WHERE entry.company_id = ? AND (? IS NULL OR entry.issuer_id = ?) ORDER BY app.applied_at DESC, app.id DESC
   `).all(companyId, issuerId ?? null, issuerId ?? null);
-  return { entries, applications };
+  const transfers = connection.prepare(`
+    SELECT t.operation_id AS id, t.posted_on AS date, bi.code AS issuer, SUM(t.amount_pence) AS amount
+    FROM company_credit_entries e JOIN all_credit_transfers t ON t.target_entry_id=e.id
+    JOIN billing_issuers bi ON bi.id=e.issuer_id WHERE e.company_id=?
+    GROUP BY t.operation_id,bi.code,t.posted_on ORDER BY MAX(e.id) DESC
+  `).all(companyId);
+  return { entries, applications, transfers };
+}
+
+export function transferCompanyCredit(db: SqliteDatabase, input: TransferRequest & { companyId: number }) {
+  const to = validateTransfer(input);
+  const company = requirePositiveInteger(input.companyId, 'Compania');
+  return db.transaction(() => {
+    if (db.prepare('SELECT 1 FROM manual_credit_transfers WHERE operation_id=?').get(input.operationId))
+      throw Error('Transfer deja înregistrat. Redeschide fișa clientului.');
+    const issuers = db.prepare(`SELECT i.id, i.code, COALESCE(c.balance,0) AS balance
+      FROM billing_issuers i LEFT JOIN company_issuer_credits c ON c.issuer_id=i.id AND c.company_id=?
+      WHERE i.code IN ('goodness','vatra') AND i.is_active=1`).all(company) as Array<{id:number; code:Issuer; balance:number}>;
+    const target = issuers.find(i => i.code === to);
+    if (!target || issuers.length !== 2 || issuers.some(i => creditPence(i.balance) !== input.balances[i.code]))
+      throw Error('Verifică emitenții și reîncarcă soldurile clientului.');
+    const rows = db.prepare(`SELECT e.id, i.code issuer, e.available_amount available, e.original_amount original
+      FROM company_credit_entries e JOIN billing_issuers i ON i.id=e.issuer_id
+      WHERE e.company_id=? AND e.status='active' AND i.code IN ('goodness','vatra') ORDER BY e.created_at,e.id`)
+      .all(company) as Array<{id:number; issuer:Issuer; original:number; available:number}>;
+    const { parts } = allocateTransfer(input, rows);
+    const debit = db.prepare('UPDATE company_credit_entries SET available_amount=? WHERE id=? AND available_amount=?');
+    const credit = db.prepare(`INSERT INTO company_credit_entries(company_id,issuer_id,source_type,original_amount,available_amount)
+      VALUES(?,?,'legacy',?,?)`);
+    const link = db.prepare('INSERT INTO manual_credit_transfers(operation_id,source_entry_id,target_entry_id,amount_pence) VALUES(?,?,?,?)');
+    for (const {row,used,left} of parts) {
+      if (debit.run(left/100,row.id,row.available).changes !== 1) throw Error('Soldul s-a schimbat.');
+      const id = credit.run(company,target.id,used/100,used/100).lastInsertRowid;
+      link.run(input.operationId,row.id,id,used);
+    }
+    for (const issuer of issuers) {
+      const after = syncCompanyCreditBalance(db,company,issuer.id);
+      if (creditPence(after) !== input.balances[issuer.code] + (issuer.code === to ? 1 : -1) * input.amountPence)
+        throw Error('Soldurile nu corespund transferului.');
+    }
+    db.prepare("INSERT INTO billing_audit_events(event_type,issuer_id,company_id,details) VALUES('issuer_credit_transferred',?,?,?)")
+      .run(target.id,company,JSON.stringify({ operationId:input.operationId, from:input.from, amountPence:input.amountPence }));
+  }).immediate();
 }

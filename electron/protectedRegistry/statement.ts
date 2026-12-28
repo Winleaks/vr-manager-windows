@@ -54,8 +54,8 @@ export function protectedStatementReport(vault: ProtectedRegistryVault, input: P
   if (!anchor) for (const entry of vault.creditEntries) {
     if (entry.sourceType !== 'issuer_transfer' || entry.companyKey !== scope.companyKey || entry.testEntry !== test) continue;
     const amount = pennies(entry.originalAmount);
-    entries.push({date:entry.createdAt.slice(0,10), kind:'Credit transfer', reference:'Goodness to Vatra',
-      debit:scope.issuerCode === 'goodness' ? amount : 0, credit:scope.issuerCode === 'vatra' ? amount : 0,
+    entries.push({date:entry.createdAt.slice(0,10), kind:'Credit transfer', reference:entry.issuerCode === 'vatra' ? 'Goodness to Vatra' : 'Vatra to Goodness',
+      debit:scope.issuerCode !== entry.issuerCode ? amount : 0, credit:scope.issuerCode === entry.issuerCode ? amount : 0,
       id:entry.id, store_name:'', order:3});
   }
   entries.sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order || a.id.localeCompare(b.id));

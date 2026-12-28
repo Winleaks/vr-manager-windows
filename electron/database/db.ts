@@ -22,6 +22,7 @@ import { ensureRawMaterialLocalizationSchema } from './rawMaterialLocalization'
 import { ensureInvoiceItemLocalizationSchema } from './invoiceItemLocalization'
 import { getDeviceRole } from '../device/deviceRole'
 import { applyPendingVatraDefault, ensureBillingIssuerSchema, scheduleVatraDefault } from './billingIssuers'
+import { installCreditTransfers } from './vatraCredit'
 import { ensureCreditNoteSchema } from './creditNotes'
 import { ensureBillingPostcodeSchema } from './billingPostcodes'
 import { ensureProductOrderingSchema } from './productOrdering'
@@ -176,7 +177,7 @@ export function initDb() {
 
   // Preserve a verified copy before adding the persistent billing publication queue.
   // This also covers older Credit Notes migrations during a direct upgrade.
-  createPreMigrationSnapshotIfNeeded(30)
+  createPreMigrationSnapshotIfNeeded(31)
   
   // 2. Rularea migrărilor de schemă
   runMigrations()
@@ -417,6 +418,7 @@ function runMigrations() {
       ,{version:28,description:'Coada durabilă și verificarea încasărilor',up:()=>installDriverCashQueue(db)}
       ,{version:29,description:'Jurnal durabil pentru facturi și încasări preluate',up:()=>installInvoiceHandoffs(db)}
       ,{version:30,description:'Emitent implicit VATRA ROMANEASCA LTD',up:()=>scheduleVatraDefault(db)}
+      ,{version:31,description:'Transferuri manuale de credit între emitenți',up:()=>installCreditTransfers(db)}
     ];
 
     for (const migration of migrations) {

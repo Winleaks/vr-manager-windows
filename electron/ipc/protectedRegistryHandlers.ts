@@ -39,7 +39,7 @@ import {
   getProtectedCreditNoteDraft,
   createProtectedCreditNote,
   cancelProtectedCreditNote,
-  applyProtectedCredit,
+  applyProtectedCredit, transferProtectedCompanyCredit,
   reverseProtectedCredit,
   getProtectedCreditBalances,
   listProtectedCreditApplications,
@@ -123,6 +123,7 @@ export function registerProtectedRegistryHandlers() {
   handleTrustedIpc('protectedRegistry:getCreditNotes', (event) => listProtectedCreditNotes(event.sender.id));
   handleTrustedIpc('protectedRegistry:cancelCreditNote', (event, data) => cancelProtectedCreditNote(event.sender.id, data?.id, data?.reason, data?.acknowledgeAccountingRisk, data?.operationId));
   handleTrustedIpc('protectedRegistry:deleteTestCreditNote', (event, data) => deleteProtectedTestCreditNote(event.sender.id, data?.id, data?.confirmation, data?.operationId));
+  handleTrustedIpc('protectedRegistry:transferCredit', (event, data) => transferProtectedCompanyCredit(event.sender.id, data));
   handleTrustedIpc('protectedRegistry:applyCredit', (event, data) => applyProtectedCredit(event.sender.id, data, data?.operationId));
   handleTrustedIpc('protectedRegistry:reverseCredit', (event, data) => reverseProtectedCredit(event.sender.id, data?.id, data?.reason, data?.operationId));
   handleTrustedIpc('protectedRegistry:getCreditBalances', (event) => getProtectedCreditBalances(event.sender.id));

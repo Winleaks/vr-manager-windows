@@ -1,3 +1,4 @@
+import { CreditTransfer, TransferHistory } from '../components/CreditTransfer';
 import { format } from 'date-fns';
 import { notify } from '../utils/feedback';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
@@ -530,6 +531,13 @@ export function BillingClients() {
             <span className="text-xs text-indigo-600 mt-2 font-medium">
               {stats.creditBalance > 0 ? 'Disponibil pentru facturi viitoare' : 'Niciun avans existent'}
             </span>
+            {isWriter && <CreditTransfer key={company.id} company={company.name}
+              preferred={profileData.issuers?.find((item:any) => String(item.id) === profileIssuerFilter)?.code}
+              rows={(profileData.issuerCredits || []).map((item:any) => ({issuerCode:item.issuer_code,available:item.balance}))}
+              save={async request => {
+                await api.billing.transferCredit({...request,companyId:company.id});
+                await refreshAfterWrite(company.id);
+              }} />}
             <div className="mt-2 space-y-1">{(profileData.issuerCredits || []).map((credit: any) => <div key={credit.issuer_id} className="text-[10px] text-slate-500">{credit.issuer_name}: £{Number(credit.balance).toFixed(2)}</div>)}</div>
           </div>
         </div>
@@ -750,7 +758,7 @@ export function BillingClients() {
               </div>
             )}
 
-            {activeTab === 'credits' && <div className="space-y-6"><div><h3 className="font-bold text-slate-900 mb-3">Surse de credit</h3><div className="overflow-x-auto"><table className="w-full text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="text-left p-3">Sursă</th><th className="text-left p-3">Emitent</th><th className="text-right p-3">Inițial</th><th className="text-right p-3">Disponibil</th><th className="text-left p-3">Status</th></tr></thead><tbody className="divide-y">{(profileData.creditLedger?.entries || []).filter((entry: any) => profileIssuerFilter === 'all' || String(entry.issuer_id) === profileIssuerFilter).map((entry: any) => <tr key={entry.id}><td className="p-3">{entry.source_type === 'credit_note' ? 'Credit Note' : entry.source_type === 'payment_overpayment' ? 'Supraîncasare' : 'Sold istoric'}</td><td className="p-3">{entry.issuer_name}</td><td className="p-3 text-right">£{Number(entry.original_amount).toFixed(2)}</td><td className="p-3 text-right font-bold">£{Number(entry.available_amount).toFixed(2)}</td><td className="p-3">{entry.status === 'active' ? 'Activ' : 'Reversat'}</td></tr>)}</tbody></table></div></div><div><h3 className="font-bold text-slate-900 mb-3">Aplicări pe facturi</h3><div className="divide-y border rounded-xl">{(profileData.creditLedger?.applications || []).filter((application: any) => profileIssuerFilter === 'all' || String(application.issuer_id) === profileIssuerFilter).map((application: any) => <div key={application.id} className="p-3 flex justify-between items-center"><div><strong>#{application.invoice_number}</strong> · £{Number(application.amount).toFixed(2)}<div className="text-xs text-slate-500">{application.reason}</div></div>{application.reversed_at ? <span className="text-xs text-slate-500">Reversat</span> : <button onClick={() => reverseCredit(application)} className="text-xs font-semibold text-rose-700">Reversează</button>}</div>)}</div></div></div>}
+            {activeTab === 'credits' && <div className="space-y-6"><TransferHistory rows={profileData.creditLedger?.transfers || []} /><div><h3 className="font-bold text-slate-900 mb-3">Surse de credit</h3><div className="overflow-x-auto"><table className="w-full text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="text-left p-3">Sursă</th><th className="text-left p-3">Emitent</th><th className="text-right p-3">Inițial</th><th className="text-right p-3">Disponibil</th><th className="text-left p-3">Status</th></tr></thead><tbody className="divide-y">{(profileData.creditLedger?.entries || []).filter((entry: any) => profileIssuerFilter === 'all' || String(entry.issuer_id) === profileIssuerFilter).map((entry: any) => <tr key={entry.id}><td className="p-3">{entry.transferred ? 'Transfer între emitenți' : entry.source_type === 'credit_note' ? 'Credit Note' : entry.source_type === 'payment_overpayment' ? 'Supraîncasare' : 'Sold istoric'}</td><td className="p-3">{entry.issuer_name}</td><td className="p-3 text-right">£{Number(entry.original_amount).toFixed(2)}</td><td className="p-3 text-right font-bold">£{Number(entry.available_amount).toFixed(2)}</td><td className="p-3">{entry.status === 'active' ? 'Activ' : 'Reversat'}</td></tr>)}</tbody></table></div></div><div><h3 className="font-bold text-slate-900 mb-3">Aplicări pe facturi</h3><div className="divide-y border rounded-xl">{(profileData.creditLedger?.applications || []).filter((application: any) => profileIssuerFilter === 'all' || String(application.issuer_id) === profileIssuerFilter).map((application: any) => <div key={application.id} className="p-3 flex justify-between items-center"><div><strong>#{application.invoice_number}</strong> · £{Number(application.amount).toFixed(2)}<div className="text-xs text-slate-500">{application.reason}</div></div>{application.reversed_at ? <span className="text-xs text-slate-500">Reversat</span> : <button onClick={() => reverseCredit(application)} className="text-xs font-semibold text-rose-700">Reversează</button>}</div>)}</div></div></div>}
 
             {/* TAB 4: MAGAZINE ARONDATE */}
             {activeTab === 'stores' && (

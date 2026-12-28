@@ -68,7 +68,7 @@ import {
 } from '../billingIssuers';
 import type { VrBakerCompany, VrBakerProduct, VrBakerStore } from '../../integrations/vrBakerApiClient';
 import {
-  applyCompanyCreditTransaction,
+  applyCompanyCreditTransaction, transferCompanyCredit,
   cancelCreditNoteTransaction,
   createCreditNoteTransaction,
   getCompanyCreditLedger,
@@ -725,6 +725,11 @@ export function readCreditNote(id: number) {
   return getCreditNote(documentReader('credit_notes', id), id);
 }
 export function cancelCreditNote(id: number, reason: string, acknowledgeAccountingRisk: boolean) { assertVisible('credit_notes', id); return cancelCreditNoteTransaction(db, id, reason, acknowledgeAccountingRisk); }
+export function transferCredit(data: Parameters<typeof transferCompanyCredit>[1]) {
+  assertVisible('companies', data?.companyId);
+  return transferCompanyCredit(db,data);
+}
+
 export function applyCompanyCredit(data: ApplyCompanyCreditInput) { assertVisible('companies', data.companyId); assertVisible('invoices', data.invoiceId); return applyCompanyCreditTransaction(db, data); }
 export function reverseCreditApplication(id: number, reason: string) { assertVisible('invoice_credit_applications', id); return reverseCreditApplicationTransaction(db, id, reason); }
 export function setCreditNotePdfState(id: number, pdfPath: string | null, pdfStatus: 'pending' | 'ready' | 'error', cloudStatus?: 'pending' | 'ready' | 'error') {

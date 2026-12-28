@@ -87,7 +87,8 @@ import {
   type ProtectedCreditApplication,
   type ProtectedCreditEntry,
 } from './types.ts';
-import { transferProtectedCredit } from './vatraCredit.ts';
+import { validateTransfer as validateCreditTransfer, type TransferRequest } from '../creditTransfer.ts';
+import { moveProtectedCredit, transferProtectedCredit } from './vatraCredit.ts';
 import { isIssuerReady, issuerSnapshot, type BillingIssuerRow } from '../database/billingIssuers.ts';
 import { validateWeeklyPeriod } from '../integrations/vrBakerApiClient.ts';
 import { generateInvoicePDF } from '../../src/utils/pdfGenerator.ts';
@@ -174,7 +175,7 @@ let protectedBillingDebounce: ReturnType<typeof setTimeout> | null = null;
 const deferredEvents = new Set([
   'protected_invoice_batch_issued', 'protected_manual_invoice_issued', 'protected_invoice_updated',
   'protected_invoice_issuer_changed', 'protected_invoice_cancelled', 'protected_invoice_reissued',
-  'protected_payment_recorded', 'protected_payment_reversed', 'protected_credit_applied', 'protected_credit_reversed',
+  'protected_payment_recorded', 'protected_payment_reversed', 'protected_credit_applied', 'protected_credit_reversed', 'protected_credit_transferred',
   'protected_credit_note_issued', 'protected_credit_note_cancelled',
 ]);
 
@@ -2252,6 +2253,12 @@ export async function cancelProtectedCreditNote(webContentsId: number, idInput: 
     });
   }
   return { success: true };
+}
+
+export async function transferProtectedCompanyCredit(webContentsId: number, input: TransferRequest & {companyKey:string}) {
+  validateCreditTransfer(input);
+  await mutate(webContentsId, input.operationId, 'protected_credit_transferred',
+    next => moveProtectedCredit(next, input), () => false);
 }
 
 export async function applyProtectedCredit(webContentsId: number, input: any, operationId: unknown) {

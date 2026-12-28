@@ -8,7 +8,25 @@ const { compatibilityIdForFile } = compatibility;
 const { hash } = store;
 
 // Review or retire the corresponding alias on the next intentional runtime change.
-for (const file of ['component-runtime/store.cjs', 'electron/database/db.ts']) {
+test('schema 31 requires a new runtime while previously reviewed binaries keep their identities', () => {
+  const revisions = [
+    ['electron/database/db.ts', 'a0e860a68be7800382d285a181da0c21e7d30deb77f9f3e8acf3da25f774a000', '8b29753429eef03695a986f59cab9e836339cf04ad552fffff2578078aa422fb'],
+    ['electron/database/db.ts', 'd18da99673a90fa0f48eac1304712c19b92f00f8f7d44c3a694a1d6f8cab3bbd', 'e1be3771149f75dbdf165cbdc2e3e13b4ad1b70c90232b1b619480f41dd46d57'],
+    ['electron/database/creditNotes.ts', '63702f0183c1bc52b1ab4c5cb888da4cfc68e9827d6fe49c04ff2f65515d047f', '9c81e51575a309518b0ae2e7748507f872db3b357b24dcf83c9f043801cb8620'],
+    ['electron/database/creditNotes.ts', 'ec232f28b84846b4b6f38d01cdf9e09a694c4be261613daa0d3adcb88cf1b445', '38e00b0a049b78a59ada1931a6439f8f8f882e82add0d9bfa5707bb20ce7e8df'],
+  ];
+  for (const [file, reviewed, original] of revisions) {
+    assert.equal(compatibilityIdForFile(file, reviewed), original);
+    const source = readFileSync(new URL('../../' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+    for (const bytes of [source, source.replaceAll('\n','\r\n')]) {
+      const current = hash(bytes);
+      assert.notEqual(current, original);
+      assert.equal(compatibilityIdForFile(file, current), current);
+    }
+  }
+});
+
+for (const file of ['component-runtime/store.cjs']) {
   test('only reviewed lint and optional index changes retain the 0.1.166 runtime ID for ' + file, () => {
     const source = readFileSync(new URL('../../' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
     const beforeIndexes = source.replace('import { postMigrationIndexes, initialSchema, seedData }', 'import { initialSchema, seedData }')
@@ -90,7 +108,6 @@ test('only the reviewed profile query retains the installed visibility schema id
 test('0.1.171 accepts only the reviewed 0.1.170 runtime and cannot select an installer', () => {
   const files = [
     ['electron/database/billingPublication.ts', 'e1bd2512955518d3b78dd3cd496c907cf5f96b16409794c8d007d754c8d070a7', '09bc89ef6c6d1fab559e85a7ba4f04527c6d010890a68d794b61902c4a0abc00'],
-    ['electron/database/creditNotes.ts', '9c81e51575a309518b0ae2e7748507f872db3b357b24dcf83c9f043801cb8620', '38e00b0a049b78a59ada1931a6439f8f8f882e82add0d9bfa5707bb20ce7e8df'],
     ['electron/database/invoicePaymentTerms.ts', '69a5e77631ca66d529d1582de916ee8fb50f6d3303b4e4ff47426979eaf9093b', 'a453a4b39baf0c7ac41ae66012d39c69c4fcc595823b40a52cdf25b0c4eab08f'],
     ['electron/database/repositories/billingTransactions.ts', 'de4a6d5e289d87b828a7d792a53793d2556a961b98d8606e30e9c3d83ab31f31', 'ff8af2904aefae023f4a0c7cac6655087e68ee962526f57412aca2b06c3c2dac'],
     ['electron/database/schema.ts', '67c887a191bbe63c2461a31800e40ee978d84863bec36de30d19bec61ece443b', '343c793ed1823b16af4cb9a04da077500946b525645b8df18e00bf7518b4f15d'],

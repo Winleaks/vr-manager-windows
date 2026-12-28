@@ -57,6 +57,8 @@ test('viewer denies business writes, cloud publishing and unknown channels', () 
   assert.equal(isChannelAllowedForRole('viewer', 'billing:reissueCancelledInvoice'), false);
   assert.equal(isChannelAllowedForRole('viewer', 'billing:createCreditNote'), false);
   assert.equal(isChannelAllowedForRole('viewer', 'billing:cancelCreditNote'), false);
+  assert.equal(isChannelAllowedForRole('viewer', 'billing:transferCredit'), false);
+  assert.equal(isChannelAllowedForRole('viewer', 'protectedRegistry:transferCredit'), false);
   assert.equal(isChannelAllowedForRole('viewer', 'billing:applyCompanyCredit'), false);
   assert.equal(isChannelAllowedForRole('viewer', 'billing:reverseCreditApplication'), false);
   assert.equal(isChannelAllowedForRole('viewer', 'billing:prepareCreditNotePdf'), false);

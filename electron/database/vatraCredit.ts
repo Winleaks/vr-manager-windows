@@ -8,6 +8,25 @@ export function installCreditTransfers(db: Database.Database) {
       amount_pence INTEGER NOT NULL CHECK(amount_pence > 0),
       posted_on TEXT NOT NULL DEFAULT (date('now','localtime'))
     );
+    CREATE TABLE IF NOT EXISTS manual_credit_transfers (
+      operation_id TEXT NOT NULL,
+      source_entry_id INTEGER NOT NULL REFERENCES company_credit_entries(id),
+      target_entry_id INTEGER NOT NULL UNIQUE REFERENCES company_credit_entries(id),
+      amount_pence INTEGER NOT NULL CHECK(amount_pence > 0),
+      posted_on TEXT NOT NULL DEFAULT (date('now','localtime')),
+      PRIMARY KEY(operation_id, source_entry_id)
+    );
+    CREATE INDEX IF NOT EXISTS manual_transfer_source ON manual_credit_transfers(source_entry_id);
+    CREATE VIEW IF NOT EXISTS all_credit_transfers AS
+      SELECT 'migration:' || target_entry_id operation_id, source_entry_id,target_entry_id,amount_pence,posted_on
+      FROM issuer_credit_transfers
+      UNION ALL SELECT operation_id,source_entry_id,target_entry_id,amount_pence,posted_on FROM manual_credit_transfers;
+    CREATE TRIGGER IF NOT EXISTS protect_manual_credit
+    BEFORE UPDATE OF status ON company_credit_entries
+    WHEN NEW.status <> 'active' AND EXISTS (
+      SELECT 1 FROM manual_credit_transfers WHERE source_entry_id = OLD.id OR target_entry_id = OLD.id
+    )
+    BEGIN SELECT RAISE(ABORT, 'Creditul a fost transferat. Sursa nu poate fi anulată.'); END;
     CREATE TRIGGER IF NOT EXISTS protect_transferred_credit
     BEFORE UPDATE OF status ON company_credit_entries
     WHEN NEW.status <> 'active' AND EXISTS (

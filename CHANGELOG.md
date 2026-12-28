@@ -1,3 +1,9 @@
+### VR - Hub Management v0.1.175
+
+- Pe calculatorul principal, deschide fișa clientului și apasă „Transferă credit” lângă „Sold Credit / Avans”. Poți muta o parte sau tot creditul între The Goodness Baker Ltd și Vatra Românească Ltd, în ambele sensuri.
+- Verifică soldurile ambelor firme înainte de confirmare. Creditul primit rămâne disponibil, iar facturile existente rămân neschimbate.
+- În „Registru Credit” poți consulta istoricul transferurilor. Pentru o corecție, transferă înapoi suma disponibilă.
+
 ### VR - Hub Management v0.1.174
 
 - Calculatorul principal actualizează automat produsele la pornire, la revenirea conexiunii și la fiecare 15 minute. Dacă nu există conexiune, ultima listă rămâne disponibilă.

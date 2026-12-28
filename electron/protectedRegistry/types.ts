@@ -135,6 +135,7 @@ export interface ProtectedCreditEntry {
   issuerCode: ProtectedIssuerCode;
   sourceType: 'payment_overpayment' | 'credit_note_overpayment' | 'issuer_transfer';
   sourceId: string;
+  transferId?: string;
   originalAmount: number;
   availableAmount: number;
   createdAt: string;

@@ -27,7 +27,7 @@ import {
   deletePaymentTransaction,
   updateInvoiceTransaction,
 } from './repositories/billingTransactions.ts';
-import { ensureCreditNoteSchema, createCreditNoteTransaction, applyCompanyCreditTransaction, getInvoiceFinancials, getCreditNoteDraft } from './creditNotes.ts';
+import { transferCompanyCredit, getCompanyCreditLedger, ensureCreditNoteSchema, createCreditNoteTransaction, applyCompanyCreditTransaction, getInvoiceFinancials, getCreditNoteDraft } from './creditNotes.ts';
 import { paymentReport, statementReport, outstandingReport, weeklyBillingStats } from './billingReports.ts';
 import { installBillingPublication, prepareBillingDelivery } from './billingPublication.ts';
 import { ensureOneOffCustomerSchema } from './oneOffCustomers.ts';
@@ -1044,5 +1044,50 @@ test('credit switch moves only remaining pennies, combines balances, rolls back 
     applyPendingVatraDefault(db);
     assert.equal(balance(company2,goodnessId),1);
     assert.deepEqual(db.pragma('foreign_key_check'),[]);
+  } finally { db.close(); }
+});
+
+test('manual transfers preserve available credit, statements and history across repeated partial transfers and rollback', () => {
+  const { connection:db, company1, company2, goodnessId, vatraId } = fixture();
+  try {
+    for (const amount of [60,40]) recordCompanyPaymentTransaction(db, {
+      companyId:company1,issuerId:goodnessId,amount,paymentDate:'2026-09-01',method:'cash',
+    });
+    const request = {companyId:company1, operationId:randomUUID(), from:'goodness' as const, amountPence:2001, balances:{goodness:10000,vatra:0}};
+    for (const amountPence of [0,-1,1.2,10001,NaN]) assert.throws(() => transferCompanyCredit(db,{...request,amountPence}));
+    const history = () => getCompanyCreditLedger(db,company1).transfers as Array<{amount:number;issuer:string}>;
+    db.exec("CREATE TRIGGER fail_link BEFORE INSERT ON manual_credit_transfers BEGIN SELECT RAISE(ABORT,'injected'); END");
+    assert.throws(() => transferCompanyCredit(db,request),/injected/);
+    assert.equal(history().length,0);
+    db.exec('DROP TRIGGER fail_link');
+    transferCompanyCredit(db,request);
+    assert.throws(() => transferCompanyCredit(db,request),/deja/);
+    assert.throws(() => transferCompanyCredit(db,{...request,operationId:randomUUID()}),/soldurile/);
+    transferCompanyCredit(db,{...request,operationId:randomUUID(),amountPence:7999,balances:{goodness:7999,vatra:2001}});
+    transferCompanyCredit(db,{...request,operationId:randomUUID(),from:'vatra',amountPence:3000,balances:{goodness:0,vatra:10000}});
+    assert.deepEqual(history().map(row=>[row.issuer,row.amount]),[['goodness',3000],['vatra',7999],['vatra',2001]]);
+    assert.equal(getCompanyCreditLedger(db,company2).transfers.length,0);
+    const closing = (issuer:number) => statementReport(db,company1,issuer,'2026-01-01','2099-12-31').closing;
+    assert.equal(closing(goodnessId),-30);
+    assert.equal(closing(vatraId),-70);
+    assert.equal(db.prepare('SELECT credit_balance FROM companies WHERE id=?').pluck().get(company1),100);
+    assert.throws(()=>db.exec("UPDATE company_credit_entries SET status='reversed' WHERE id IN (SELECT source_entry_id FROM manual_credit_transfers)"),/transferat/);
+  } finally {db.close();}
+});
+
+test('credit moved back after the Vatra migration stays available without settling outstanding invoices', () => {
+  const {connection:db,company1,store1,vatraId,goodnessId} = fixture();
+  try {
+    createInvoiceBatchTransaction(db,[{storeId:store1,items:[{productName:'Bread',quantity:1,unitPrice:150}]}],'2026-09-01');
+    recordCompanyPaymentTransaction(db,{companyId:company1,issuerId:vatraId,amount:100,paymentDate:'2026-09-01',method:'cash'});
+    scheduleVatraDefault(db);
+    applyPendingVatraDefault(db);
+    const invoices = () => db.prepare('SELECT * FROM invoices').all();
+    const before = invoices();
+    transferCompanyCredit(db,{companyId:company1,operationId:randomUUID(),from:'vatra',amountPence:10000,balances:{goodness:0,vatra:10000}});
+    applyPendingVatraDefault(db);
+    assert.deepEqual(invoices(),before);
+    assert.equal(db.prepare('SELECT COUNT(*) FROM invoice_credit_applications').pluck().get(),0);
+    assert.equal(db.prepare('SELECT balance FROM company_issuer_credits WHERE company_id=? AND issuer_id=?').pluck().get(company1,goodnessId),100);
   } finally { db.close(); }
 });

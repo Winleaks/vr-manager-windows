@@ -48,12 +48,12 @@ const visibilityChannels = new Set(['getClients', 'getCompanies', 'getStores', '
   'getCompanyProfile', 'getInvoices', 'getInvoice', 'getStats', 'getPaymentReport', 'getSalesDayBook', 'getCustomerDebt', 'statementDocument',
   'getCreditNoteDraft', 'getCreditNotes', 'getCreditNote', 'prepareCreditNotePdf', 'openCreditNotePdf', 'publicationStatus',
   'createManualInvoice', 'createWeeklyInvoices', 'createWeeklyInvoicesByZone', 'updateInvoice', 'cancelInvoice', 'changeInvoiceIssuer',
-  'reissueCancelledInvoice', 'createCreditNote', 'recordCompanyPayment', 'updatePayment', 'deletePayment', 'applyCompanyCredit']);
+  'reissueCancelledInvoice', 'createCreditNote', 'recordCompanyPayment', 'updatePayment', 'deletePayment', 'applyCompanyCredit','transferCredit']);
 const dbForVisibility = () => db;
 const handleTrustedIpc: typeof registerTrustedIpc = (channel, handler) => registerTrustedIpc(channel, async (event, ...args) => {
   if (visibilityChannels.has(channel.replace('billing:', ''))) await ensureNormalBillingVisibility();
   const result = await handler(event, ...args);
-  if (new Set(['updatePayment','deletePayment','cancelInvoice','updateInvoice','createManualInvoice','createWeeklyInvoices','createWeeklyInvoicesByZone','createCreditNote','cancelCreditNote','applyCompanyCredit','reverseCreditApplication','changeInvoiceIssuer','reissueCancelledInvoice']).has(channel.replace('billing:', ''))) scheduleBillingPublication();
+  if (new Set(['updatePayment','deletePayment','cancelInvoice','updateInvoice','createManualInvoice','createWeeklyInvoices','createWeeklyInvoicesByZone','createCreditNote','cancelCreditNote','applyCompanyCredit','transferCredit','reverseCreditApplication','changeInvoiceIssuer','reissueCancelledInvoice']).has(channel.replace('billing:', ''))) scheduleBillingPublication();
   return result;
 });
 
@@ -309,6 +309,7 @@ export function registerBillingHandlers() {
   handleTrustedIpc('billing:getCreditNotes', (_, filters?: any) => billingRepo.listCreditNotes(filters));
   handleTrustedIpc('billing:getCreditNote', (_, id: number) => billingRepo.readCreditNote(id));
   handleTrustedIpc('billing:cancelCreditNote', (_, data) => billingRepo.cancelCreditNote(data.id, data.reason, data.acknowledgeAccountingRisk));
+  handleTrustedIpc('billing:transferCredit', (_, data) => billingRepo.transferCredit(data));
   handleTrustedIpc('billing:applyCompanyCredit', (_, data) => billingRepo.applyCompanyCredit(data));
   handleTrustedIpc('billing:reverseCreditApplication', (_, data) => billingRepo.reverseCreditApplication(data.id, data.reason));
   handleTrustedIpc('billing:prepareCreditNotePdf', async (_, id: number) => {
