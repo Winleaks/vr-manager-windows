@@ -78,3 +78,20 @@ test('integer pence, optional requests, multi-field lookup, UK business day acro
   assert.ok(!matches('sofer sw1a2aa', 'Șofer', 'SW1A 1AB'));
   assert.equal(today(new Date('2026-07-01T23:01:00Z')), '2026-07-02');
 });
+
+test('debt status, separate delivery and original recipient remain distinct', async () => {
+  const {taskStatus, responsible, needsReview, isActive} = await import('../../src/shared/driverTasks.ts');
+  const task = {kind:'cash', driver_id:'first', status:'open', paid_pence:30000, amount_pence:50000} as import('../../src/shared/driverTasks.ts').Task;
+  assert.equal(taskStatus(task), 'Încasat parțial');
+  assert.equal(isActive(task), true);
+  assert.equal(responsible(task), 'first');
+  assert.equal(taskStatus({...task, status:'done', paid_pence:50000}), 'Încasat');
+  assert.equal(taskStatus({...task, cash_state:'CONFLICT'}), 'De verificat');
+  const mixed = {...task, responsible_id:'second', payments:[{driver_id:'second', amount_pence:57710, confirmed_at_ms:1, debt:false}]};
+  assert.equal(responsible(mixed), 'second');
+  assert.equal(mixed.driver_id, 'first');
+  assert.equal(needsReview(mixed), true);
+  assert.equal(taskStatus(mixed), 'De verificat');
+  assert.equal(responsible({...mixed, responsible_id:null}), null);
+  assert.equal(needsReview({...mixed, status:'closed'}), false);
+});

@@ -1,3 +1,9 @@
+### VR - Hub Management v0.1.176
+
+- În „Șoferi”, cererile de încasare arată responsabilul actual, istoricul trimiterii, cine a încasat banii și la ce oră.
+- Cererile trimise cu „Acum” și rămase deschise se prelungesc o singură dată, pentru ziua următoare, dacă nu există o cerere concurentă sau un conflict.
+- Plățile identificate pentru datorie actualizează soldul. Sumele înregistrate la livrare apar separat pentru verificare.
+
 ### VR - Hub Management v0.1.175
 
 - Pe calculatorul principal, deschide fișa clientului și apasă „Transferă credit” lângă „Sold Credit / Avans”. Poți muta o parte sau tot creditul între The Goodness Baker Ltd și Vatra Românească Ltd, în ambele sensuri.

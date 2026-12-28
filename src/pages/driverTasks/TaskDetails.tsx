@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, CalendarClock, Check, Pencil, X } from 'lucide-react';
 import {
-  address, isAcknowledged, isActive, isConflict, kinds, pounds, schedules, stamp, statuses, taskStatus,
+  address, isAcknowledged, isActive, isConflict, kinds, pounds, responsible, schedules, stamp, statuses, taskStatus,
   type Task, type TaskEvent,
 } from '../../shared/driverTasks';
 import type { Editor } from './TaskDialog';
@@ -37,8 +37,9 @@ export function TaskDetails({task, names, history, edit}: {
     <header>
       <small>{kinds[task.kind]} · {taskStatus(task)}</small>
       <h2 className="text-xl">{task.title}</h2>
-      <p>{names.get(task.driver_id ?? '') ?? 'Fără șofer alocat'} · {task.schedule === 'date' ? '' : schedules[task.schedule]} {task.day?.split('-').reverse().join('.')}</p>
+      <p>{names.get(responsible(task) ?? '') ?? 'Fără șofer alocat'} · {task.schedule === 'date' ? '' : schedules[task.schedule]} {task.day?.split('-').reverse().join('.')}</p>
     </header>
+    {responsible(task) !== task.driver_id && <small>Notificare trimisă către {names.get(task.driver_id ?? '') ?? '—'}</small>}
     {task.store_name && <div><b>{task.store_name}</b><small>{address(task)}</small></div>}
     {task.note && <p className="whitespace-pre-wrap bg-slate-50 p-3 rounded-lg">{task.note}</p>}
     {task.reason && <div className="bg-amber-50 text-amber-950 p-3 rounded-lg">
@@ -51,14 +52,20 @@ export function TaskDetails({task, names, history, edit}: {
         {remaining != null && <>
           <dt><b>Rămas de încasat</b></dt><dd><b>{pounds(remaining)}</b></dd>
         </>}
-        {task.independent_pence != null && <>
+        {!task.payments && task.independent_pence != null && <>
           <dt>Separat de livrare</dt><dd>{pounds(task.independent_pence)}</dd>
         </>}
-        {task.confirmed_ms && <>
+        {!task.payments && task.confirmed_ms && <>
           <dt>Ultima confirmare</dt><dd>{stamp(task.confirmed_ms)}</dd>
           <dt>Versiunea încasării</dt><dd>{task.revision}</dd>
         </>}
       </dl>
+      {task.payments?.map((payment, i) => <div key={i}
+        className={payment.debt ? 'text-emerald-800' : 'text-amber-800'}>
+        <b>{payment.debt ? 'Încasat pentru datorie' : 'Sumă nealocată datoriei'} · {pounds(payment.amount_pence)}</b>
+        <small>{names.get(payment.driver_id) ?? 'Șofer necunoscut'} · {stamp(payment.confirmed_at_ms)}</small>
+        {!payment.debt && <small>Verifică destinația banilor înainte de a solicita din nou plata.</small>}
+      </div>)}
       <PaymentStatus task={task}/>
       {task.cash_state && <Link to="/daily-cash/dashboard" className="inline-flex gap-1 items-center text-cyan-800 font-semibold">
         {isConflict(task) ? 'Verifică declarația în Daily Cash' : 'Deschide Daily Cash'} <ArrowUpRight size={16}/>
@@ -82,7 +89,7 @@ export function TaskDetails({task, names, history, edit}: {
       <ol className="ml-2 pl-4 border-l border-cyan-200 space-y-4">
         {timeline.map((entry, i) => <li key={i} className="relative">
           <span className="absolute -left-[1.34rem] top-1.5 w-2 h-2 rounded-full bg-cyan-700"/>
-          <b>{entry.event === 'done' && task.kind === 'announcement' ? 'Am înțeles' : audit[entry.event] ?? entry.event}</b> {names.get(entry.driver_id ?? '')}
+          <b>{entry.event === 'done' && task.kind === 'announcement' ? 'Am înțeles' : entry.event === 'done' && task.kind === 'cash' ? 'Încasat' : audit[entry.event] ?? entry.event}</b> {names.get(entry.driver_id ?? '')}
           <small>{stamp(entry.at)}{entry.paid_pence != null && task.kind === 'cash' && ' · încasat ' + pounds(entry.paid_pence)}</small>
           {entry.reason && <p>{entry.reason}</p>}
         </li>)}

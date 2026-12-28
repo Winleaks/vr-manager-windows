@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { api } from '../shared/api';
 import {
-  address, isAcknowledged, isActive, kinds, londonTime, matches, needsReview, pounds, schedules, stamp, taskStatus, today, weekdays,
+  address, isAcknowledged, isActive, kinds, londonTime, matches, needsReview, pounds, responsible, schedules, stamp, taskStatus, today, weekdays,
   type TaskSnapshot,
 } from '../shared/driverTasks';
 import { PartialBalance, PaymentStatus, TaskDetails } from './driverTasks/TaskDetails';
@@ -118,10 +118,10 @@ export function DriverTasks() {
   const acknowledged = completed.filter(isAcknowledged);
   const rows = tab === 'active' ? [...active, ...acknowledged] : tab === 'review' ? review : tab === 'history' ? tasks : [];
   const visible = rows.filter(t => {
-    if ((kind && kind !== t.kind) || (driver && driver !== (t.driver_id || '-'))) return false;
+    if ((kind && kind !== t.kind) || (driver && driver !== (responsible(t) || '-'))) return false;
     if (day && day !== (t.day ?? today(new Date(t.created_at)))) return false;
     const store = stores.get(t.store_id ?? '');
-    return matches(query, t.title, t.note, t.store_name, t.address, t.postcode, t.reason, store?.company, store?.route, names.get(t.driver_id ?? ''));
+    return matches(query, t.title, t.note, t.store_name, t.address, t.postcode, t.reason, store?.company, store?.route, names.get(t.driver_id ?? ''), names.get(responsible(t) ?? ''));
   });
   const rules = data?.rules.filter(r => {
     const store = stores.get(r.store_id);
@@ -249,12 +249,17 @@ export function DriverTasks() {
                   <span><small>{kinds[t.kind]} · {t.day?.split('-').reverse().join('.') ?? schedules[t.schedule]}</small>
                     <b>{t.store_name || t.title}</b><small className="line-clamp-2">{t.store_name ? address(t) : t.note}</small>
                     {tab === 'history' && <small>{stamp(t.created_at)}</small>}</span>
-                  <span>{names.get(t.driver_id ?? '') ?? 'Nealocată'}<small>{t.opened_at ? 'Deschisă' : t.received_at ? 'Primită' : 'Fără confirmare'}</small></span>
+                  <span>{names.get(responsible(t) ?? '') ?? 'Nealocată'}
+                    <small>{responsible(t) !== t.driver_id ? 'Trimisă către ' + (names.get(t.driver_id ?? '') ?? '—')
+                      : t.opened_at ? 'Deschisă' : t.received_at ? 'Primită' : 'Fără confirmare'}</small></span>
                   <span><b className={isAcknowledged(t) ? 'text-emerald-800' : needsReview(t) ? 'text-amber-800' : ''}>{taskStatus(t)}</b>
                     {isAcknowledged(t) && t.completed_at && <small className="text-emerald-800">
                       <time dateTime={t.completed_at}>{tab === 'history' ? stamp(t.completed_at) : londonTime(t.completed_at)}</time>
                     </small>}
                     {t.kind === 'cash' && <small>{pounds(t.paid_pence ?? 0)}{t.amount_pence != null ? ' / ' + pounds(t.amount_pence) : ' · Fără sumă fixă'}</small>}
+                    {t.payments?.map((payment, i) => <small key={i}>
+                      {payment.debt ? 'Încasat' : 'Nealocat'} · {pounds(payment.amount_pence)} · {names.get(payment.driver_id) ?? '—'} · {londonTime(payment.confirmed_at_ms)}
+                    </small>)}
                     <PartialBalance task={t}/>
                     <PaymentStatus task={t}/></span>
                   <ChevronRight size={16}/>

@@ -15,6 +15,11 @@ const notes=JSON.parse(JSON.parse(fs.readFileSync(path.join(directory,'component
 fs.writeFileSync('component-build/notes.md',notes);
 gh('release','create',tag,'--target',process.env.GITHUB_SHA,'--draft','--title','VR Hub Management '+tag,'--notes-file','component-build/notes.md');
 for(let i=0;i<files.length;i+=12) gh('release','upload',tag,...files.slice(i,i+12));
+// Candidate builds stop before publication or changes to the stable channel.
+if (process.argv.includes('--draft-only') || process.env.GITHUB_REF?.startsWith('refs/heads/razvancristofor/prepare-v')) {
+  console.log('Verified assets staged as draft '+tag);
+  process.exit(0);
+}
 gh('release','edit',tag,'--draft=false',...(mode==='installer'?['--latest']:['--prerelease','--latest=false']));
 if(mode==='components') {
   // Publish the pointer only when every immutable object is downloadable.

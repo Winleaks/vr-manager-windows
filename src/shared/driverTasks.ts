@@ -22,6 +22,8 @@ export type Task = Content & {
   address: string | null; postcode: string | null; paid_pence: number | null; reason: string | null;
   received_at: string | null; opened_at: string | null; completed_at: string | null;
   cash_state: string | null; status: keyof typeof statuses; revision: number | null;
+  responsible_id?: string | null;
+  payments?: {driver_id: string; amount_pence: number; confirmed_at_ms: number; debt: boolean}[];
   independent_pence?: number | null; root_id: string | null; latest_id: string | null; confirmed_ms: number | null;
 };
 export type Rule = Content & {
@@ -43,7 +45,7 @@ export type TaskCommand = {action: 'snapshot'; day?: string} | (Change & {operat
 
 const london = {timeZone: 'Europe/London'};
 export const today = (date = new Date()) => date.toLocaleDateString('en-CA', london);
-export const londonTime = (at: string) => new Date(at).toLocaleTimeString('ro-RO', {
+export const londonTime = (at: string | number) => new Date(at).toLocaleTimeString('ro-RO', {
   ...london, hour: '2-digit', minute: '2-digit',
 });
 export const stamp = (at: string | number) => new Date(at).toLocaleString('ro-RO', {
@@ -72,8 +74,15 @@ export function matches(query: string, ...values: (string | null | undefined)[])
 export function isConflict(task: Task) {
   return task.cash_state?.toUpperCase() === 'CONFLICT';
 }
+export function responsible(task: Task) {
+  return task.responsible_id === undefined ? task.driver_id : task.responsible_id;
+}
+export function unallocated(task: Task) {
+  return task.kind === 'cash' && task.status !== 'done' && task.status !== 'closed' &&
+    task.status !== 'cancelled' && !!task.payments?.some(payment => !payment.debt);
+}
 export function needsReview(task: Task) {
-  return task.status === 'review' || isConflict(task);
+  return task.status === 'review' || isConflict(task) || unallocated(task);
 }
 export function isActive(task: Task) {
   return task.status === 'queued' || task.status === 'open';
@@ -83,6 +92,11 @@ export function isAcknowledged(task: Task) {
   return task.kind === 'announcement' && task.status === 'done';
 }
 export function taskStatus(task: Task) {
+  if (task.kind === 'cash') {
+    if (needsReview(task)) return 'De verificat';
+    if (task.status === 'done' && task.paid_pence) return 'Încasat';
+    if (isActive(task) && task.paid_pence && task.amount_pence && task.paid_pence < task.amount_pence) return 'Încasat parțial';
+  }
   return isAcknowledged(task) ? 'Am înțeles' : statuses[task.status];
 }
 

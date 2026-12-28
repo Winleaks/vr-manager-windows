@@ -7,6 +7,7 @@ on:
     branches:
       - 'razvancristofor/writer-notifications-tray'
       - 'razvancristofor/financial-confirmations'
+      - 'razvancristofor/prepare-v*'
       - 'release/v*'
       - 'razvancristofor/release-v*'
 
@@ -77,7 +78,7 @@ jobs:
 
       - name: Prepare signed Windows components
         id: components
-        if: startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/razvancristofor/release-v')
+        if: startsWith(github.ref, 'refs/heads/razvancristofor/prepare-v') || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/razvancristofor/release-v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VR_COMPONENT_SIGNING_KEY: ${{ secrets.VR_COMPONENT_SIGNING_KEY }}
@@ -104,8 +105,14 @@ jobs:
             release/latest.yml
           if-no-files-found: error
 
+      - name: Stage verified release as an unpublished draft
+        if: steps.components.outputs.mode != '' && startsWith(github.ref, 'refs/heads/razvancristofor/prepare-v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/publishComponents.cjs --draft-only
+
       - name: Publish verified release
-        if: steps.components.outputs.mode != ''
+        if: steps.components.outputs.mode != '' && !startsWith(github.ref, 'refs/heads/razvancristofor/prepare-v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/publishComponents.cjs
