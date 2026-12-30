@@ -156,3 +156,15 @@ test('internal catalog includes both ordering states and rejects partial or inco
   await assert.rejects(fetch([bread], [bread]), /inconsistent/);
   await assert.rejects(fetch([bread], [{ ...bread, available: false }]), /duplicate/);
 });
+
+test('Writer owns the retry budget and receives the stock conflict classification',async()=>{
+ let calls=0;
+ const client=new VrBakerApiClient(TOKEN,{fetchImpl:async()=>{
+  calls++;
+  return new Response(JSON.stringify({success:false,error:'rejected',code:'stock_conflict'}),{status:calls===1?503:409});
+ }});
+ await assert.rejects(client.request('pastry.post',{},'example'),/rejected/);
+ assert.equal(calls,1);
+ await assert.rejects(client.request('pastry.post',{},'example'),(e:any)=>e.retryable===false&&e.stockConflict&&e.status===409);
+ assert.equal(calls,2);
+});

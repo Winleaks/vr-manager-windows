@@ -1,4 +1,4 @@
-import {records,stage,transition} from './pastryRecovery.ts';
+import {records,stage,transition,nextMovement,movementIssue,retryPlan,recordFailure,clearFailure,type Movement} from './pastryRecovery.ts';
 import {db} from '../database/db';
 import {getDeviceRole} from '../device/deviceRole';
 import {createVrBakerClient} from './vrBakerIntegration';
@@ -7,6 +7,7 @@ import type {PastryReport,OfficeSnapshot,StockEntry,EditRequest} from '../../src
 // Manual stock and production corrections go directly to the platform, so
 // they do not advance the SQLite event sequence used by sales and invoices.
 let manualRevision=0;
+let movementRevision=0;
 const submitting=new Map<string,{connection:typeof db;body:string;done:Promise<void>}>();
 export function submitPastryChange(action:'pastry.post'|'pastry.edit',entry:StockEntry|EditRequest):Promise<void>{
  const connection=db;
@@ -32,11 +33,13 @@ export function submitPastryChange(action:'pastry.post'|'pastry.edit',entry:Stoc
   transition(connection,record,'confirmed');
  }).catch(error=>{
   if(current()){
-   if(error?.retryable===false){
-    transition(connection,record,'review');
-    throw error;
+   const attempts=(record.attempts??0)+1;
+   const {retryAt}=retryPlan(error,attempts);
+   transition(connection,record,retryAt?'pending':'review',retryAt,attempts);
+   if(!retryAt){
+    if(error?.retryable===false)throw error;
+    throw Error('Confirmarea lipsește. Retrimiterea automată s-a oprit. Verifică istoricul operațiunii.');
    }
-   transition(connection,record,'pending',Date.now()+Math.max(10000,error?.retryAfterMs||0));
   }
   throw Error('Operațiunea este păstrată local. Se reîncearcă automat cu același identificator.');
  }).finally(()=>{
@@ -54,8 +57,10 @@ export async function resumePastryChanges(){
  // Always re-read after a network wait. A user may have completed and
  // acknowledged the next operation in the meantime.
  while(connection===db&&connection.open&&getDeviceRole()==='writer'){
-  const record=records(connection).find(item=>item.status==='pending');
-  if(!record||submitting.has(record.entry.request)||record.retryAt>Date.now())return;
+  const pending=records(connection).filter(item=>item.status==='pending');
+  const record=pending.find((item,index)=>item.retryAt<=Date.now()&&!submitting.has(item.entry.request)&&
+    !pending.slice(0,index).some(earlier=>earlier.entry.product===item.entry.product));
+  if(!record)return;
   try{await submitPastryChange(record.action,record.entry);}
   catch{break;} // Avoid a burst of requests during an outage.
  }
@@ -89,12 +94,10 @@ async function loadPastryReport(day:string,connection:typeof db,writer:boolean):
    if(connection!==db||!connection.open||getDeviceRole()!=='writer')throw Error('Calculatorul sau baza s-a schimbat.');
   };
   assertCurrent();
-  // The single sender acknowledges events in seq order. A movement may have
-  // left the pending queue while an older report was travelling back.
-  const lastSent=connection.prepare('SELECT seq FROM pastry_cash_events WHERE sent=1 ORDER BY seq DESC LIMIT 1').pluck();
+  // A late confirmation can now have a lower sequence than a previous one.
   let report:PastryReport|undefined;
   for(let attempt=0;attempt<2;attempt++){
-   const before=lastSent.get(),manualBefore=manualRevision;
+   const before=movementRevision,manualBefore=manualRevision;
    try{report=await createVrBakerClient().request<PastryReport>('pastry.report',day?{day}:{})}
    catch(error){
     assertCurrent();
@@ -103,7 +106,7 @@ async function loadPastryReport(day:string,connection:typeof db,writer:boolean):
     break;
    }
    assertCurrent();
-   if(before===lastSent.get()&&manualBefore===manualRevision)break;
+   if(before===movementRevision&&manualBefore===manualRevision)break;
    if(attempt===1)throw Error('Stocul s-a schimbat în timpul sincronizării. Raportul se va actualiza automat.');
   }
   if(report){
@@ -136,7 +139,11 @@ async function loadPastryReport(day:string,connection:typeof db,writer:boolean):
     const rows=connection.prepare(`SELECT id,external_product_id,current_stock,production_unit FROM finished_products
       WHERE is_active=1 AND external_product_id IS NOT NULL GROUP BY external_product_id HAVING COUNT(*)=1`).all() as LocalStock[];
     const local=new Map(rows.map(row=>[row.external_product_id,row]));
-    const pending=new Set(connection.prepare('SELECT DISTINCT product FROM pastry_cash_events WHERE sent=0').pluck().all());
+    const pending=new Set(connection.prepare('SELECT DISTINCT product FROM pastry_cash_events WHERE sent=0').pluck().all() as string[]);
+    for(const id of [...pending]){
+      const family=snapshot.aliases?.[id]??snapshot.saleAliases?.[id];
+      if(family)pending.add(family);
+    }
     const managed=new Set(connection.prepare('SELECT external_id FROM pastry_managed_products').pluck().all());
     const manage=connection.prepare('INSERT OR IGNORE INTO pastry_managed_products VALUES (?)');
     const write=connection.prepare('UPDATE finished_products SET current_stock=? WHERE id=? AND current_stock<>? AND is_active=1');
@@ -156,7 +163,7 @@ async function loadPastryReport(day:string,connection:typeof db,writer:boolean):
     }
     connection.prepare('INSERT OR REPLACE INTO pastry_daily_cache VALUES(?,?,?)').run(snapshot.day,JSON.stringify(snapshot),updated);
    })();
-   return {report:snapshot,updated,online:true,writer,syncIssue};
+   return {report:snapshot,updated,online:true,writer,syncIssue:movementIssue(connection,snapshot)||syncIssue};
   }
  }
  const saved=(day?connection.prepare('SELECT payload,updated FROM pastry_daily_cache WHERE day=?').get(day):
@@ -164,7 +171,8 @@ async function loadPastryReport(day:string,connection:typeof db,writer:boolean):
      SELECT json_extract(payload,'$.activeDay') FROM pastry_daily_cache ORDER BY updated DESC LIMIT 1
    )`).get()) as {payload:string;updated:string}|undefined;
  if(!saved)throw Error('Raportul acestei zile nu a fost sincronizat de calculatorul Writer.');
- return {report:JSON.parse(saved.payload),updated:saved.updated,online:false,writer};
+ const report=JSON.parse(saved.payload);
+ return {report,updated:saved.updated,online:false,writer,syncIssue:writer?movementIssue(connection,report):undefined};
 }
 
 let queue:Promise<unknown>=Promise.resolve();
@@ -190,13 +198,30 @@ export function flushPastrySales():Promise<void>{
  // turn as the final empty read. No caller can join an already finished run.
  const done=Promise.resolve().then(async()=>{
   try{
-   while(connection===db&&connection.open&&getDeviceRole()==='writer'){
-    const row=connection.prepare('SELECT request,kind,product,qty,ref FROM pastry_cash_events WHERE sent=0 ORDER BY seq LIMIT 1').get() as {request:string;kind:string;product:string;qty:number;ref:string|null}|undefined;
-    if(!row)return;
-    const reply=await createVrBakerClient().request<{ok:boolean}>('pastry.post',row,row.request);
-    if(reply?.ok!==true)throw Error('Confirmare de stoc incompletă.');
-    if(connection!==db||!connection.open||getDeviceRole()!=='writer')return;
-    connection.prepare('UPDATE pastry_cash_events SET sent=1 WHERE request=?').run(row.request);
+   if(!connection.open||getDeviceRole()!=='writer'||connection!==db)return;
+   const next=nextMovement(connection);
+   const current=()=>connection===db&&connection.open&&getDeviceRole()==='writer';
+   while(current()){
+    const pending=next.get({now:Date.now()}) as Movement|undefined;
+    if(!pending)return;
+    const {attempts,...row}=pending; // Local retry metadata must not change the remote fingerprint.
+    try{
+     const reply=await createVrBakerClient().request<{ok:boolean}>('pastry.post',row,row.request);
+     if(reply?.ok!==true)throw Error('Confirmare de stoc incompletă.');
+    }catch(error){
+     if(!current())throw error;
+     const plan=retryPlan(error,attempts+1);
+     recordFailure(connection,row.request,attempts+1,plan);
+     if(plan.stopBatch)throw error;
+     continue;
+    }
+    if(!current())return;
+    connection.transaction(()=>{
+     const changed=connection.prepare('UPDATE pastry_cash_events SET sent=1 WHERE request=? AND sent=0').run(row.request);
+     if(changed.changes!==1)throw Error('Mișcarea de stoc s-a schimbat.');
+     if(attempts)clearFailure(connection,row.request);
+    })();
+    movementRevision++;
    }
   }finally{flushing=undefined;}
  });

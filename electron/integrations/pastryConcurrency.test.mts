@@ -88,6 +88,10 @@ test('concurrent invoices, sales and cancellations survive a lost ACK, database 
   db.close();
   db=new Database(path);
   api=worker(db,send);
+  await api.flushPastrySales();
+  assert.equal(attempts,5,'persisted delay survives reopen');
+  assert.ok(Number(db.prepare(recovery.failureQuery+' SELECT retry_at FROM failures').pluck().get())>Date.now());
+  db.prepare("UPDATE app_settings SET value=json_set(value,'$.retryAt',1) WHERE key GLOB 'pastry.delivery.v1:*'").run();
   await Promise.all([...Array.from({length:40},()=>api.flushPastrySales()),api.readPastryReport('')]);
   assert.equal(applied.size,110);
   assert.equal(attempts,111);
@@ -282,5 +286,122 @@ test('invalid reports cannot replace good stock, mappings or the offline snapsho
   assert.equal(stock(db),42);
   assert.equal(db.prepare('SELECT count(*) FROM pastry_weighted_skus').pluck().get(),0);
   assert.equal(db.prepare('SELECT product FROM pastry_sku_stock').pluck().get(),'bun');
+ }finally{db.close();}
+});
+
+test('a stock conflict survives restart, preserves the sale and its return, and frees unrelated products',async()=>{
+ const db=new Database(':memory:');
+ try{
+  setup(db);
+  db.exec(`INSERT INTO pastry_sku_stock VALUES('wrapped','bun');
+    INSERT INTO pastry_cash_events(request,item,product,kind,qty,ref) VALUES
+    ('sale',1,'wrapped','cash_sale',3,NULL),('return',1,'wrapped','cash_return',3,'sale'),
+    ('dependent',0,'bun','invoice_sale',2,NULL),('free',0,'other','invoice_sale',1,NULL)`);
+  const calls:string[]=[];
+  const request=async(action:string,row:any,key?:string)=>{
+   if(action==='pastry.report')return {...report(50),aliases:{wrapped:'bun'}};
+   calls.push(key!);
+   assert.equal(row.request,key);
+   assert.equal(row.attempts,undefined);
+   if(key==='sale')throw Object.assign(Error('conflict'),{retryable:false,status:409,stockConflict:true});
+   return {ok:true};
+  };
+  const first=worker(db,request);
+  await Promise.all(Array.from({length:20},()=>first.flushPastrySales()));
+  db.exec(initialSchema);
+  const restarted=worker(db,request);
+  const snapshot=await restarted.readPastryReport('');
+  assert.match(snapshot.syncIssue,/Conflict de stoc/);
+  assert.match(snapshot.syncIssue,/cantitate trimisă 3/);
+  assert.equal(stock(db),1000);
+  assert.deepEqual(calls,['sale','free']);
+  assert.deepEqual(db.prepare('SELECT request FROM pastry_cash_events WHERE sent=0 ORDER BY seq').pluck().all(),['sale','return','dependent']);
+  assert.deepEqual(db.prepare(recovery.failureQuery+' SELECT attempts,retry_at,reason FROM failures').get(),{attempts:1,retry_at:0,reason:'conflict'});
+  db.exec("INSERT INTO pastry_cash_events(request,item,product,kind,qty) VALUES('late',0,'other','invoice_return',1)");
+  await restarted.flushPastrySales();
+  assert.deepEqual(calls,['sale','free','late']);
+ }finally{db.close();}
+});
+
+test('bounded network retries keep the original key, respect rate limiting and never mark an uncertain sale sent',async()=>{
+ const db=new Database(':memory:');
+ try{
+  setup(db);
+  queueInvoiceDelta(db,'bun',3,'lost');
+  const calls:string[]=[];
+  const api=worker(db,async(_action,row,key)=>{
+   calls.push(key!);
+   if(key==='ok')return {ok:true};
+   assert.equal(row.qty,3);
+   if(calls.length===1)throw Object.assign(Error('rate'),{retryAfterMs:60000});
+   throw Error('offline');
+  });
+  const start=Date.now();
+  await assert.rejects(api.flushPastrySales(),/rate/);
+  assert.ok(Number(db.prepare(recovery.failureQuery+' SELECT retry_at FROM failures').pluck().get())>=start+60000);
+  db.exec("INSERT INTO pastry_cash_events(request,item,product,kind,qty) VALUES('ok',0,'other','invoice_sale',1)");
+  await api.flushPastrySales();
+  assert.equal(calls.length,1);
+  for(let i=1;i<5;i++){
+   db.prepare("UPDATE app_settings SET value=json_set(value,'$.retryAt',1) WHERE key='pastry.delivery.v1:lost' AND json_extract(value,'$.attempts')=?").run(i);
+   await assert.rejects(api.flushPastrySales(),/offline/);
+  }
+  for(let i=0;i<20;i++)await api.flushPastrySales();
+  assert.deepEqual(calls,['lost','lost','lost','lost','lost','ok']);
+  assert.equal(db.prepare("SELECT sent FROM pastry_cash_events WHERE request='lost'").pluck().get(),0);
+  assert.equal(stock(db),997);
+  assert.deepEqual(db.prepare(recovery.failureQuery+' SELECT attempts,reason,retry_at FROM failures').get(),{attempts:5,reason:'uncertain',retry_at:0});
+ }finally{db.close();}
+});
+
+test('manual post retries end in review and a waiting command does not starve another product',async()=>{
+ const db=new Database(':memory:');
+ try{
+  setup(db);
+  const cmd=(product:string)=>({action:'pastry.post' as const,entry:{request:crypto.randomUUID(),day:'2026-12-30',kind:'sale',product,qty:1}});
+  const pending=cmd('bun'),other=cmd('other');
+  recovery.stage(db,pending);
+  recovery.stage(db,other);
+  let calls=0;
+  const api=worker(db,async(_action,row)=>{
+   if(row.product==='other')return {ok:true};
+   calls++; throw Error('offline');
+  });
+  await api.resumePastryChanges();
+  await api.resumePastryChanges();
+  assert.equal(recovery.records(db)[1].status,'confirmed');
+  for(let i=1;i<5;i++){
+   recovery.transition(db,recovery.records(db)[0],'pending',0);
+   await api.resumePastryChanges();
+  }
+  await api.resumePastryChanges();
+  assert.equal(calls,5);
+  assert.equal(recovery.records(db)[0].status,'review');
+ }finally{db.close();}
+});
+
+test('late acknowledgement of an older item invalidates a report even when max sent sequence is unchanged',async()=>{
+ const db=new Database(':memory:');
+ try{
+  setup(db);
+  queueInvoiceDelta(db,'bun',2,'older');
+  db.exec("INSERT INTO pastry_cash_events(request,item,product,kind,qty,sent) VALUES('newer',0,'other','invoice_sale',1,1)");
+  recovery.recordFailure(db,'older',1,recovery.retryPlan(Error('offline'),1));
+  let reports=0;
+  const api=worker(db,async(action)=>{
+   if(action==='pastry.post')return {ok:true};
+   reports++;
+   if(reports===1){
+    db.exec("UPDATE app_settings SET value=json_set(value,'$.retryAt',1) WHERE key='pastry.delivery.v1:older'");
+    await api.flushPastrySales();
+    return report(1000);
+   }
+   return report(998);
+  });
+  const snapshot=await api.readPastryReport('');
+  assert.equal(reports,2);
+  assert.equal(snapshot.syncIssue,'');
+  assert.equal(stock(db),998);
+  assert.equal(db.prepare(recovery.failureQuery+' SELECT count(*) FROM failures').pluck().get(),0);
  }finally{db.close();}
 });

@@ -58,6 +58,8 @@ test('repeated pastry reports preserve pending cash, aliases, stock and offline 
   assert.equal(db.prepare('SELECT sku FROM pastry_sku_stock').pluck().get(),'other');
   assert.equal(db.prepare('SELECT count(*) FROM pastry_weighted_skus').pluck().get(),0);
   assert.equal(db.prepare("SELECT current_stock FROM finished_products WHERE external_product_id='p2'").pluck().get(),12);
+  assert.equal(db.prepare(recovery.failureQuery+' SELECT attempts FROM failures').pluck().get(),1);
+  db.prepare("UPDATE app_settings SET value=json_set(value,'$.retryAt',1) WHERE key='pastry.delivery.v1:test'").run();
   const actions:string[]=[];
   mocks['./vrBakerIntegration'].createVrBakerClient=()=>({request:async(action:string)=>{
     actions.push(action);role='viewer';

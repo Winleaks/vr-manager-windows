@@ -282,7 +282,9 @@ export class VrBakerApiClient {
 
   async request<T>(action: string, payload: Record<string, unknown> = {}, idempotencyKey?: string): Promise<T> {
     let lastError = new Error('VR Baker Platform nu este disponibilă.');
-    for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
+    // The durable Writer queues own the retry budget for these commands.
+    const limit = action === 'pastry.post' || action === 'pastry.edit' ? 1 : this.maxAttempts;
+    for (let attempt = 1; attempt <= limit; attempt += 1) {
       this.assertCurrent?.();
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
@@ -314,17 +316,17 @@ export class VrBakerApiClient {
           throw Object.assign(lastError,{retryable:true,retryAfterMs:Math.max(5_000,Number.isFinite(seconds)?seconds:60_000)});
         }
         if (response.status < 500) {
-          throw Object.assign(lastError, { retryable: false });
+          throw Object.assign(lastError, { retryable: false, status: response.status, stockConflict: response.status === 409 && body?.code === 'stock_conflict' });
         }
       } catch (error) {
         lastError = error instanceof Error && error.name === 'AbortError'
           ? new Error('Conexiunea cu VR Baker a expirat.')
           : error instanceof Error ? error : lastError;
-        if ((error as any)?.retryAfterMs || (error as { retryable?: boolean })?.retryable === false || attempt >= this.maxAttempts) break;
+        if ((error as any)?.retryAfterMs || (error as { retryable?: boolean })?.retryable === false || attempt >= limit) break;
       } finally {
         clearTimeout(timeout);
       }
-      if (attempt < this.maxAttempts) await this.wait(250 * attempt);
+      if (attempt < limit) await this.wait(250 * attempt);
     }
     throw lastError;
   }

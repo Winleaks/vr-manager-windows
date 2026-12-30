@@ -1,9 +1,9 @@
 import type Database from 'better-sqlite3';
-import type {EditRequest,StockEntry,PastryNotice} from '../../src/shared/pastryDaily';
+import type {EditRequest,StockEntry,PastryNotice,OfficeSnapshot} from '../../src/shared/pastryDaily';
 
 type Db=Database.Database;
 export type Command={action:'pastry.post'|'pastry.edit';entry:StockEntry|EditRequest};
-type RecordState=Command & {status:PastryNotice['status'];retryAt:number};
+type RecordState=Command & {status:PastryNotice['status'];retryAt:number;attempts?:number};
 const prefix='pastry.manual.v1:';
 const postKinds=new Set(['open','waste','sale','employee','goods_return','other','recount','accept','restore']);
 const day=(s:string)=>typeof s==='string' && /^\d{4}-\d\d-\d\d$/.test(s);
@@ -48,9 +48,9 @@ export function stage(db:Db,cmd:Command):RecordState{
   db.prepare('INSERT INTO app_settings(key,value) VALUES(?,?)').run(prefix+cmd.entry.request,JSON.stringify(record));
   return record;
 }
-export function transition(db:Db,record:RecordState,status:RecordState['status'],retryAt=0){
+export function transition(db:Db,record:RecordState,status:RecordState['status'],retryAt=0,attempts=record.attempts??0){
   const changed=db.prepare('UPDATE app_settings SET value=? WHERE key=? AND value=?')
-    .run(JSON.stringify({...record,status,retryAt}),prefix+record.entry.request,JSON.stringify(record));
+    .run(JSON.stringify({...record,status,retryAt,attempts}),prefix+record.entry.request,JSON.stringify(record));
   if(changed.changes!==1)throw Error('Starea sincronizării s-a schimbat. Reîncarcă producția.');
 }
 export function acknowledge(db:Db,request:string){
@@ -63,4 +63,68 @@ export function acknowledge(db:Db,request:string){
 export function notices(db:Db):PastryNotice[]{
   return records(db).map(({entry,status})=>({request:entry.request,status,day:entry.day,
     product:entry.product,qty:entry.qty,kind:'kind' in entry?entry.kind:entry.action}));
+}
+
+// Same local store as manual commands. Keep the original event untouched.
+const movementPrefix='pastry.delivery.v1:';
+export const failureQuery=`WITH failures AS MATERIALIZED (
+  SELECT substr(key,${movementPrefix.length+1}) request,
+    json_extract(value,'$.attempts') attempts,json_extract(value,'$.reason') reason,
+    json_extract(value,'$.retryAt') retry_at
+  FROM app_settings WHERE key GLOB '${movementPrefix}*'
+)`;
+export function recordFailure(db:Db,request:string,attempts:number,plan:ReturnType<typeof retryPlan>){
+  const {reason,retryAt}=plan;
+  db.prepare('INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+    .run(movementPrefix+request,JSON.stringify({attempts,reason,retryAt}));
+}
+export function clearFailure(db:Db,request:string){
+  db.prepare('DELETE FROM app_settings WHERE key=?').run(movementPrefix+request);
+}
+
+// Zero means review, never automatic replay.
+export function retryPlan(error:unknown, attempts:number){
+  const e=error as {retryable?:boolean;retryAfterMs?:number;stockConflict?:boolean;status?:number}|null;
+  const rejected=e?.retryable===false;
+  const wait=Number.isFinite(e?.retryAfterMs)?Math.max(0,e!.retryAfterMs!):0;
+  const terminal=rejected||attempts>=5;
+  const delay=Math.max(wait,10000*2**(attempts-1)+Math.floor(Math.random()*1000));
+  return {
+    retryAt:terminal?0:Date.now()+delay,
+    reason:rejected?(e?.stockConflict?'conflict':'rejected'):terminal?'uncertain':wait?'throttled':'temporary',
+    stopBatch:!rejected||e?.status===401||e?.status===403
+  };
+}
+
+export type Movement={request:string;kind:string;product:string;qty:number;ref:string|null;attempts:number};
+export function nextMovement(db:Db){
+  // A rejected sale must never be overtaken by its return. Keep FIFO within
+  // a production family, while independent products can continue.
+  return db.prepare(`${failureQuery}
+    SELECT e.request,e.kind,e.product,e.qty,e.ref,coalesce(f.attempts,0) attempts
+    FROM pastry_cash_events e
+    LEFT JOIN failures f ON f.request=e.request
+    LEFT JOIN pastry_sku_stock m ON m.sku=e.product
+    WHERE e.sent=0 AND (f.request IS NULL OR f.retry_at BETWEEN 1 AND @now)
+      AND NOT EXISTS (SELECT 1 FROM failures t JOIN pastry_cash_events x ON x.request=t.request WHERE x.sent=0 AND t.reason='throttled' AND t.retry_at>@now)
+      AND (e.ref IS NULL OR EXISTS (
+        SELECT 1 FROM pastry_cash_events parent WHERE parent.request=e.ref AND parent.sent=1))
+      AND NOT EXISTS (
+        SELECT 1 FROM pastry_cash_events earlier
+        LEFT JOIN pastry_sku_stock alias ON alias.sku=earlier.product
+        WHERE earlier.sent=0 AND earlier.seq<e.seq
+          AND coalesce(alias.product,earlier.product)=coalesce(m.product,e.product))
+    ORDER BY e.seq LIMIT 1`);
+}
+
+export function movementIssue(db:Db,report:OfficeSnapshot['report']){
+  const first=db.prepare(`${failureQuery} SELECT e.product,e.qty,f.reason,f.retry_at,count(*) over() total
+    FROM failures f JOIN pastry_cash_events e ON e.request=f.request
+    WHERE e.sent=0 ORDER BY f.retry_at,e.seq LIMIT 1`).get() as
+    {product:string;qty:number;reason:string;retry_at:number;total:number}|undefined;
+  if(!first)return '';
+  const product=report.products.find(p=>p.id===(report.aliases?.[first.product]??first.product));
+  const detail=first.reason==='conflict'?'Conflict de stoc.':first.reason==='rejected'?'Operațiune refuzată.':'Confirmarea lipsește.';
+  const action=first.retry_at?'Se va reîncerca automat.':'Retrimiterea automată s-a oprit. Verifică documentul și soldul înainte de orice corecție.';
+  return `Mișcări nesincronizate cu erori: ${first.total}. ${product?.name||first.product} · cantitate trimisă ${first.qty}. ${detail} ${action}`;
 }
