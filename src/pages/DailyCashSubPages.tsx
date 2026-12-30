@@ -208,7 +208,7 @@ export function TransactionHistoryPage({ title, category, icon, color, modalType
                              '-'}
                           </div>
                        </td>
-                       <td className="p-4 text-slate-600 text-sm">{t.driver_cash_root ? <><span className="block">{t.driver_cash_store_name} · {t.driver_cash_company_name}</span><span>{t.type === 'OUT' ? 'Corectare încasare' : 'Încasare'}</span></> : t.notes || '-'}</td>
+                       <td className="p-4 text-slate-600 text-sm">{t.driver_cash_root ? <><span className="block">{t.driver_cash_store_name} · {t.driver_cash_company_name}</span><span>{t.driver_cash_correction || (t.type === 'OUT' ? 'Corecție' : 'Încasare')}</span>{t.driver_cash_conflict && <strong className="block text-amber-800">{t.driver_cash_conflict}</strong>}</> : t.notes || '-'}</td>
                        <td className="p-4 text-right">
                          <span className={`font-bold ${theme.text}`}>£{(t.type === 'OUT' ? -t.amount : t.amount).toFixed(2)}</span>
                        </td>

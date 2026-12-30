@@ -1,3 +1,8 @@
+### VR - Hub Management v0.1.177
+
+- Când șoferul mărește suma încasată, Hub păstrează plata inițială și alocă doar diferența. Notele de credit și creditul deja aplicat rămân intacte.
+- În Daily Cash, corecțiile arată suma anterioară și suma nouă. Corecțiile neaplicate sunt marcate separat și nu modifică totalul.
+
 ### VR - Hub Management v0.1.176
 
 - În „Șoferi”, cererile de încasare arată responsabilul actual, istoricul trimiterii, cine a încasat banii și la ce oră.

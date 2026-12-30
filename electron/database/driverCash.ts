@@ -145,20 +145,36 @@ export function applyDriverCash(db: Database.Database, input: unknown, today = l
     }
     const issuerId = resolvedIssuer;
     const before = old?.amount_pence ?? 0;
-    if (!options?.cashOnly && old && before !== c.amount_pence) {
+    const difference = c.amount_pence - before;
+    // An increase adds cash without undoing invoice settlements or consumed credit.
+    if (!options?.cashOnly && before > 0 && difference > 0) {
+      const active = db.prepare(`SELECT a.amount, p.amount AS paid, p.company_id, p.issuer_id, p.method
+        FROM driver_cash_allocations a LEFT JOIN payments p ON p.id=a.payment_id
+        WHERE a.root_id=? AND a.reversed=0`).all(c.root_operation_id) as Array<{
+          amount:number; paid:number|null; company_id:number; issuer_id:number; method:string
+        }>;
+      const balance = db.prepare(`SELECT SUM(CASE WHEN type='IN' THEN round(amount*100) ELSE -round(amount*100) END) AS total
+        FROM cash_transactions WHERE driver_cash_root=?`).get(c.root_operation_id) as {total:number|null};
+      if (balance.total !== before || old.driver_id !== driver.id ||
+          active.some(p=>p.company_id!==identity.company_id || p.issuer_id!==issuerId || p.method!=='cash' || p.paid!==p.amount) ||
+          active.reduce((sum,p)=>sum+Math.round(p.amount*100),0)!==before)
+        throw Error('Încasarea și plățile existente nu corespund. Verifică alocările înainte de majorare.');
+    }
+    if (!options?.cashOnly && old && difference < 0) {
       const allocations = db.prepare('SELECT payment_id,amount FROM driver_cash_allocations WHERE root_id=? AND reversed=0').all(c.root_operation_id) as any[];
       for (const allocation of allocations) {
         deletePaymentTransaction(db,{id:allocation.payment_id,reason:'Corectare încasare șofer',operationId:randomUUID(),expectedRevision:0,expectedAmount:allocation.amount});
       }
       db.prepare('UPDATE driver_cash_allocations SET reversed=1 WHERE root_id=?').run(c.root_operation_id);
     }
-    if (!options?.cashOnly && c.amount_pence > 0 && (!old || before !== c.amount_pence)) {
+    const toAllocate = difference < 0 ? c.amount_pence : difference;
+    if (!options?.cashOnly && toAllocate > 0) {
       if(identity.company_id===null || issuerId===null) throw Error('Asocierea magazinului, companiei sau emitentului necesită verificare.');
       const maxId = (db.prepare('SELECT COALESCE(MAX(id),0) AS id FROM payments').get() as any).id;
-      recordCompanyPaymentTransaction(db,{companyId:identity.company_id,issuerId,amount:c.amount_pence/100,paymentDate:companyPaymentDate(c.collected_at_ms??c.recorded_at_ms),
+      recordCompanyPaymentTransaction(db,{companyId:identity.company_id,issuerId,amount:toAllocate/100,paymentDate:companyPaymentDate(c.collected_at_ms??c.recorded_at_ms),
         method:'cash',notes:`Aplicație șofer · ${c.driver_name} · ${c.store_name} · ${c.root_operation_id}`});
       const payments = db.prepare('SELECT id,amount FROM payments WHERE id>? AND company_id=? AND issuer_id=?').all(maxId,identity.company_id,issuerId) as any[];
-      if (Math.round(payments.reduce((s,p)=>s+p.amount,0)*100) !== c.amount_pence) throw new Error('Alocările nu corespund sumei încasate.');
+      if (Math.round(payments.reduce((s,p)=>s+p.amount,0)*100) !== toAllocate) throw new Error('Alocările nu corespund sumei încasate.');
       for (const p of payments) db.prepare('INSERT INTO driver_cash_allocations(root_id,operation_id,payment_id,amount) VALUES(?,?,?,?)').run(c.root_operation_id,c.operation_id,p.id,p.amount);
     }
     const collectedAt = c.collected_at_ms ?? c.recorded_at_ms;
@@ -168,7 +184,6 @@ export function applyDriverCash(db: Database.Database, input: unknown, today = l
     ).get(c.root_operation_id));
     const cashDate = hasPriorCash ? today : companyPaymentDate(collectedAt);
     if (cashDate > today) throw new Error('Data încasării este în viitor față de ziua de casă.');
-    const difference = c.amount_pence - before;
     if (difference !== 0) {
       const { currentDayId } = rolloverCashDay(db, today);
       const historical = cashDate < today;
@@ -183,7 +198,7 @@ export function applyDriverCash(db: Database.Database, input: unknown, today = l
       }
       db.prepare(`INSERT INTO cash_transactions(cash_day_id,type,category,amount,reference_id,notes,driver_cash_root,driver_recorded_at)
         VALUES(?,?,'driver_collection',?,?,?,?,?)`).run(cashDayId,difference>0?'IN':'OUT',Math.abs(difference)/100,driver.id,
-        `Aplicație șofer · ${c.store_name} · ${difference<0?'Corectare încasare':'Încasare'} · ${c.root_operation_id}`,c.root_operation_id,new Date(collectedAt).toISOString());
+        `Aplicație șofer · ${c.store_name} · ${old?'Corecție':'Încasare'} · ${c.root_operation_id}`,c.root_operation_id,new Date(collectedAt).toISOString());
       if (historical) {
         carryDriverCashForward(db, cashDate, difference);
       } else {

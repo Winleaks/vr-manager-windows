@@ -109,7 +109,9 @@ export function generateDailyCashPdf(report: DailyCashReportSnapshot): Uint8Arra
       ? report.transactions.map((item) => [
           item.time,
           item.type,
-          text(categoryLabels[item.category] || item.categoryLabel),
+          text(item.category === 'driver_collection' && item.categoryLabel.startsWith('Corecție:')
+            ? item.categoryLabel.replace('Corecție:', 'Correction:').replace(' → ', ' to ')
+            : categoryLabels[item.category] || item.categoryLabel),
           text([item.reference, item.notes].filter(Boolean).join(' — ')),
           `${item.type === 'IN' ? '+' : '-'}${pounds(item.amount)}`,
         ])

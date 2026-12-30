@@ -303,7 +303,7 @@ export function DailyCash() {
                         </td>
                         <td className="px-6 py-4">
                           <div className="font-medium text-slate-800">
-                            {t.category === 'driver_collection' ? 'Încasare Șofer' : t.category === 'other_collection' ? 'Încasare altă sursă' :
+                            {t.category === 'driver_collection' ? (t.driver_cash_correction || 'Încasare Șofer') : t.category === 'other_collection' ? 'Încasare altă sursă' :
                              t.category === 'direct_sale' ? 'Vânzare Directă' : 
                              t.category === 'purchase' ? 'Achiziție Marfă' : 
                              t.category === 'cash_adjustment' ? 'Ajustare Sold' :
@@ -318,7 +318,7 @@ export function DailyCash() {
                         <td className={`px-6 py-4 font-bold text-right ${t.type === 'IN' ? 'text-emerald-600' : 'text-rose-600'}`}>
                           {t.type === 'IN' ? '+' : '-'}{t.amount.toFixed(2)} £
                         </td>
-                        <td className="px-6 py-4 text-slate-600">{t.notes}</td>
+                        <td className="px-6 py-4 text-slate-600">{t.driver_cash_root ? [t.driver_cash_store_name, t.driver_cash_company_name].filter(Boolean).join(" · ") || t.notes : t.notes}{t.driver_cash_conflict && <strong className="block text-amber-800">{t.driver_cash_conflict}</strong>}</td>
                         <td className="px-6 py-4 text-right">
                           {deviceRole === 'writer' && Number(t.cash_day_closed) === 0 && t.category !== 'cash_adjustment' ? (
                             <button

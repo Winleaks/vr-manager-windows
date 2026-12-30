@@ -1,3 +1,4 @@
+import { labelCashRows } from './driverCashLabels.ts';
 import type Database from 'better-sqlite3';
 import { requireIsoDate } from './businessValidation.ts';
 import { cashCreatedJulian } from './schema.ts';
@@ -65,5 +66,5 @@ export function getCashTransactionsByDateRange(
   }
 
   query += ' ORDER BY transaction_date DESC, t.created_at DESC';
-  return connection.prepare(query).all(...params) as any[];
+  return labelCashRows(connection, connection.prepare(query).all(...params));
 }

@@ -322,3 +322,40 @@ test('first money after zero belongs to collection day on restart and after lega
   assert.equal(getDailyCashReportSnapshot(db, today)?.openingBalance, 105);
   assert.equal(await repairDecemberDriverCash(db, async () => 'verified.db'), 0);
 });
+
+import {createHash} from 'node:crypto';
+import {canRetryIncrease,retryCashRoot} from '../integrations/driverCashRecovery.ts';
+import {labelCashRows} from './driverCashLabels.ts';
+
+test('approved increase preserves applied credit, replays once and labels both amounts',async()=>{
+ const {db,command}=fixture();
+ try {
+  const initial={...command,amount_pence:18100};
+  applyDriverCash(db,initial,'2026-10-07');
+  const first=db.prepare('SELECT id,amount FROM payments ORDER BY id').all();
+  const rows=()=>labelCashRows(db,db.prepare('SELECT * FROM cash_transactions ORDER BY id').all());
+  db.exec(`INSERT INTO invoice_credit_applications(credit_entry_id,invoice_id,amount,reason)
+    SELECT id,1,1,'existing' FROM company_credit_entries LIMIT 1`);
+  const change={...command,operation_id:randomUUID(),previous_operation_id:command.operation_id,revision:2,amount_pence:53100};
+  const digest=createHash('sha256').update(change.operation_id).digest('hex');
+  recordDriverCashConflict(db,change,'Factura are Credit Note sau credit aplicat.');
+  assert.equal(rows()[0].driver_cash_conflict,'Corecție neaplicată: £181.00 → £531.00');
+  assert.equal(canRetryIncrease(db,change.operation_id,'unrelated'),false);
+  assert.equal(canRetryIncrease(db,change.operation_id,digest),true);
+  await retryCashRoot(db,change.operation_id,async()=>true,()=>true);
+  db.exec("CREATE TRIGGER reject_cash BEFORE INSERT ON cash_transactions BEGIN SELECT RAISE(ABORT,'injected');END;");
+  assert.throws(()=>applyDriverCash(db,change,'2026-10-07'),/injected/);
+  assert.deepEqual(db.prepare('SELECT id,amount FROM payments ORDER BY id').all(),first);
+  db.exec('DROP TRIGGER reject_cash');
+  for(let i=0;i<2;i++) applyDriverCash(db,change,'2026-10-07');
+  assert.equal(canRetryIncrease(db,change.operation_id,digest),false);
+  assert.deepEqual(db.prepare('SELECT id,amount FROM payments ORDER BY id').all().slice(0,first.length),first);
+  assert.equal((db.prepare('SELECT SUM(amount) n FROM driver_cash_allocations WHERE reversed=0').get() as any).n,531);
+  assert.equal((db.prepare('SELECT amount_pence FROM driver_cash_receipts').get() as any).amount_pence,53100);
+  assert.deepEqual(rows().map(t=>t.amount),[181,350]);
+  assert.equal(rows()[1].driver_cash_correction,'Corecție: £181.00 → £531.00');
+  assert.equal(getDailyCashReportSnapshot(db,'2026-10-07')?.totalIn,531);
+  assert.throws(()=>applyDriverCash(db,{...change,operation_id:randomUUID(),previous_operation_id:change.operation_id,revision:3,amount_pence:0},'2026-10-07'),/Credit Note/);
+  assert.equal(rows().length,2);
+ } finally {db.close();}
+});

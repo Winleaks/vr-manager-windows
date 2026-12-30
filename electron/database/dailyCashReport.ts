@@ -1,3 +1,4 @@
+import { driverCashLabels } from './driverCashLabels.ts';
 import type Database from 'better-sqlite3';
 import { requireIsoDate, requirePositiveInteger } from './businessValidation.ts';
 import { localIsoDate } from './cashDayRollover.ts';
@@ -140,6 +141,7 @@ export function getDailyCashReportSnapshot(
   let totalIn = 0;
   let totalOut = 0;
   const categoryTotals = new Map<string, DailyCashCategoryTotal>();
+  const labels = driverCashLabels(connection, rows.filter(row => row.category === 'driver_collection').map(row => row.id), false);
   const transactions = rows.map((row) => {
     const amount = money(row.amount);
     if (row.type === 'IN') totalIn += amount;
@@ -157,9 +159,9 @@ export function getDailyCashReportSnapshot(
       time: row.local_time || '--:--',
       type: row.type,
       category: row.category,
-      categoryLabel: DAILY_CASH_CATEGORY_LABELS[row.category] || row.category,
+      categoryLabel: labels.get(row.id)?.correction || DAILY_CASH_CATEGORY_LABELS[row.category] || row.category,
       reference: row.reference,
-      notes: row.notes,
+      notes: labels.get(row.id)?.correction ? row.notes.replace(/ · (Încasare|Corectare încasare|Corecție) · .+$/, '') : row.notes,
       amount,
     };
   });

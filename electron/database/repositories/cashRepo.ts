@@ -1,3 +1,4 @@
+import { labelCashRows } from '../driverCashLabels.ts';
 import { db } from '../db';
 import { getCashTransactionsByDateRange } from '../cashHistory.ts';
 import { rolloverCashDay } from '../cashDayRollover.ts';
@@ -65,7 +66,7 @@ export const cashRepo = {
 
   getTransactions: (dayId: number) => {
     const linked = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE name='driver_cash_receipts'").get());
-    return db.prepare(`
+    const rows = db.prepare(`
       SELECT t.*, ${linked ? 'r.amount_pence AS driver_cash_amount_pence, r.revision AS driver_cash_revision, ds.name AS driver_cash_store_name, dc.name AS driver_cash_company_name,' : ''}
              d.name as driver_name,
              e.name as employee_name
@@ -76,6 +77,7 @@ export const cashRepo = {
       WHERE t.cash_day_id = ?
       ORDER BY t.created_at DESC
     `).all(dayId) as any[];
+    return labelCashRows(db, rows);
   },
 
   getTransactionsByDateRange: (startDate: string, endDate: string, category?: string) => {
