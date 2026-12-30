@@ -67,6 +67,25 @@ export function notices(db:Db):PastryNotice[]{
 
 // Same local store as manual commands. Keep the original event untouched.
 const movementPrefix='pastry.delivery.v1:';
+// On an upgrade or restore, the previous Writer may already have sent these
+// commands. Never infer acknowledgement or replay historical stock movements.
+const initialized=new WeakSet<Db>();
+export function preparePastryWriter(db:Db){
+  if(initialized.has(db))return;
+  const marker='pastry.upgrade.v178';
+  db.transaction(()=>{
+    if(db.prepare('SELECT 1 FROM app_settings WHERE key=?').get(marker))return;
+    db.prepare(`INSERT OR IGNORE INTO app_settings(key,value)
+      SELECT ? || request, ? FROM pastry_cash_events WHERE sent=0`)
+      .run(movementPrefix,JSON.stringify({attempts:0,retryAt:0,reason:'legacy'}));
+    for(const record of records(db)){
+      if(record.status==='pending')transition(db,record,'review');
+    }
+    db.prepare('INSERT INTO app_settings(key,value) VALUES(?,?)').run(marker,'1');
+  }).immediate();
+  initialized.add(db);
+}
+
 export const failureQuery=`WITH failures AS MATERIALIZED (
   SELECT substr(key,${movementPrefix.length+1}) request,
     json_extract(value,'$.attempts') attempts,json_extract(value,'$.reason') reason,
@@ -124,6 +143,9 @@ export function movementIssue(db:Db,report:OfficeSnapshot['report']){
     {product:string;qty:number;reason:string;retry_at:number;total:number}|undefined;
   if(!first)return '';
   const product=report.products.find(p=>p.id===(report.aliases?.[first.product]??first.product));
+  if(first.reason==='legacy'){
+    return `Mișcări de verificat înainte de sincronizare: ${first.total}. Prima mișcare provine din versiunea anterioară. Produs: ${product?.name||first.product}, cantitate: ${first.qty}. Verifică documentul și soldul. Mișcarea nu a fost retrimisă.`;
+  }
   const detail=first.reason==='conflict'?'Conflict de stoc.':first.reason==='rejected'?'Operațiune refuzată.':'Confirmarea lipsește.';
   const action=first.retry_at?'Se va reîncerca automat.':'Retrimiterea automată s-a oprit. Verifică documentul și soldul înainte de orice corecție.';
   return `Mișcări nesincronizate cu erori: ${first.total}. ${product?.name||first.product} · cantitate trimisă ${first.qty}. ${detail} ${action}`;

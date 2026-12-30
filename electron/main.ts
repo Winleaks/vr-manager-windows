@@ -1,6 +1,7 @@
 import { startSampling } from './performance';
 import { repairDecemberDriverCash } from './database/driverCashDateRepair'
 import { createVerifiedSnapshot, dbFolder } from './database/db'
+import {preparePastryWriter} from './integrations/pastryRecovery';
 import {flushPastrySales,readPastryReport,resumePastryChanges} from './integrations/pastryReport';
 import {startDriverCashSync,stopDriverCashSync} from './integrations/driverCashNotifications';
 import {startBillingPublisher} from './integrations/billingPublisher';
@@ -213,6 +214,7 @@ app.whenReady().then(async () => {
   startSampling(() => app.getAppMetrics())
   initDb()
   if (getDeviceRole() === 'writer') {
+    preparePastryWriter(db)
     try {
       const moved = await repairDecemberDriverCash(db, () => createVerifiedSnapshot(
         path.join(dbFolder, 'backups', `before-driver-cash-20261212-${Date.now()}.db`)

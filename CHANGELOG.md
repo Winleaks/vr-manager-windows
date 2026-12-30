@@ -1,3 +1,8 @@
+### VR - Hub Management v0.1.178
+
+- O mișcare de patiserie respinsă putea opri sincronizarea altor produse. Acum mișcările independente continuă, iar cele refuzate sunt semnalate în Producție.
+- Încercările repetate fără confirmare se opresc după cel mult cinci trimiteri. Operațiunile neconfirmate dinaintea actualizării rămân pentru verificare, fără retrimitere automată sau ajustarea stocurilor la actualizare.
+
 ### VR - Hub Management v0.1.177
 
 - Când șoferul mărește suma încasată, Hub păstrează plata inițială și alocă doar diferența. Notele de credit și creditul deja aplicat rămân intacte.

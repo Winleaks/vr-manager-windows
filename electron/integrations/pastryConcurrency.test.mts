@@ -24,6 +24,7 @@ function worker(db:Database.Database, request:(action:string,body:any,key?:strin
 function setup(db:Database.Database){
  db.pragma('foreign_keys=ON');
  db.exec(initialSchema);
+  recovery.preparePastryWriter(db);
  db.exec(`INSERT INTO finished_products(id,name,current_stock,external_product_id) VALUES(1,'Pateu',1000,'bun');
  INSERT INTO pastry_managed_products VALUES('bun');
  INSERT INTO cash_days(id,date,opening_balance) VALUES(1,'2026-10-12',0)`);
@@ -309,6 +310,7 @@ test('a stock conflict survives restart, preserves the sale and its return, and 
   const first=worker(db,request);
   await Promise.all(Array.from({length:20},()=>first.flushPastrySales()));
   db.exec(initialSchema);
+  recovery.preparePastryWriter(db);
   const restarted=worker(db,request);
   const snapshot=await restarted.readPastryReport('');
   assert.match(snapshot.syncIssue,/Conflict de stoc/);
@@ -404,4 +406,41 @@ test('late acknowledgement of an older item invalidates a report even when max s
   assert.equal(stock(db),998);
   assert.equal(db.prepare(recovery.failureQuery+' SELECT count(*) FROM failures').pluck().get(),0);
  }finally{db.close();}
+});
+
+test('upgrade and reopen hold old movements without sending, changing stock or marking them sent',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'hub-upgrade-'));
+ const path=join(dir,'old.db');
+ let db=new Database(path);
+ try{
+  db.exec(initialSchema);
+  db.exec(`INSERT INTO finished_products(id,name,current_stock,external_product_id) VALUES(1,'Pateu',13,'bun');
+    INSERT INTO pastry_cash_events(request,item,product,kind,qty,sent) VALUES
+     ('old',1,'bun','cash_sale',3,0),('previous',2,'other','invoice_sale',2,1)`);
+  recovery.stage(db,{action:'pastry.post',entry:{request:crypto.randomUUID(),day:'2026-12-30',kind:'sale',qty:2,product:'bun'}});
+  const calls:string[]=[];
+  const request=async(action:string,_row:any,key?:string)=>{
+    if(action==='pastry.report')return report(999);
+    calls.push(key!);
+    return {ok:true};
+  };
+  const old=db.prepare('SELECT * FROM pastry_cash_events ORDER BY seq').all();
+  const api=worker(db,request);
+  const result=await api.readPastryReport('');
+  await api.resumePastryChanges();
+  assert.match(result.syncIssue,/versiunea anterioară/);
+  assert.equal(recovery.records(db)[0].status,'review');
+  assert.equal(stock(db),13);
+  assert.deepEqual(db.prepare('SELECT * FROM pastry_cash_events ORDER BY seq').all(),old);
+  assert.deepEqual(calls,[]);
+  db.exec("INSERT INTO pastry_cash_events(request,item,product,kind,qty) VALUES('new',3,'cake','cash_sale',1)");
+  db.close();
+  db=new Database(path);
+  const fresh=worker(db,request);
+  await fresh.flushPastrySales();
+  await fresh.resumePastryChanges();
+  assert.deepEqual(calls,['new']);
+  assert.equal(stock(db),13);
+  assert.equal(db.prepare("SELECT sent FROM pastry_cash_events WHERE request='old'").pluck().get(),0);
+ }finally{if(db.open)db.close();rmSync(dir,{recursive:true,force:true});}
 });

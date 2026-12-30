@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import Database from 'better-sqlite3';
 import {initialSchema} from '../database/schema.ts';
 import {queueInvoiceDelta} from '../database/pastryInvoiceStock.ts';
-import {records} from './pastryRecovery.ts';
+import {records,preparePastryWriter} from './pastryRecovery.ts';
 
 // Only the disposable child dies. A second SQLite file represents the platform,
 // keyed by the idempotency key, so remote commits survive a local process crash.
@@ -56,6 +56,7 @@ for(const kind of ['invoice','post','edit']){
     const local=join(dir,'local.db'),server=join(dir,'remote.db');
     let db=new Database(local);
     db.exec(initialSchema);
+    preparePastryWriter(db);
     db.exec("INSERT INTO finished_products(name,external_product_id,current_stock) VALUES('Bread','bread',10)");
     if(kind==='invoice')queueInvoiceDelta(db,'bread',3,'invoice-id');
     db.close();

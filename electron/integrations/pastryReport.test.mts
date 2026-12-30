@@ -12,6 +12,7 @@ test('repeated pastry reports preserve pending cash, aliases, stock and offline 
  const db=new Database(':memory:',{verbose:()=>{statements++;}});
  try {
   db.exec(initialSchema);
+  recovery.preparePastryWriter(db);
   const products=Array.from({length:100},(_,i)=>({id:'p'+i,stockUnit:'buc',shelf:10}));
   const report={products,day:'2026-10-12',activeDay:'2026-10-12',lots:[],journal:[],pending:[],totals:[],aliases:{x:'p2'},factors:{x:1}};
   const insert=db.prepare("INSERT INTO finished_products(name,external_product_id,current_stock) VALUES(?,?,5)");
@@ -81,6 +82,7 @@ test('a delayed report cannot undo an invoice movement already acknowledged whil
  const db=new Database(':memory:');
  try {
   db.exec(initialSchema);
+  recovery.preparePastryWriter(db);
   db.exec(`INSERT INTO finished_products(name,external_product_id,current_stock) VALUES('Bread','bread',10),('Cake','cake',3);
     INSERT INTO pastry_managed_products VALUES('bread'),('cake')`);
   const api:any={};

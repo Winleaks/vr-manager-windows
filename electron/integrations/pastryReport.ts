@@ -1,4 +1,4 @@
-import {records,stage,transition,nextMovement,movementIssue,retryPlan,recordFailure,clearFailure,type Movement} from './pastryRecovery.ts';
+import {preparePastryWriter,records,stage,transition,nextMovement,movementIssue,retryPlan,recordFailure,clearFailure,type Movement} from './pastryRecovery.ts';
 import {db} from '../database/db';
 import {getDeviceRole} from '../device/deviceRole';
 import {createVrBakerClient} from './vrBakerIntegration';
@@ -12,6 +12,7 @@ const submitting=new Map<string,{connection:typeof db;body:string;done:Promise<v
 export function submitPastryChange(action:'pastry.post'|'pastry.edit',entry:StockEntry|EditRequest):Promise<void>{
  const connection=db;
  if(!connection.open||getDeviceRole()!=='writer')throw Error('Doar Writer poate modifica stocul.');
+ preparePastryWriter(connection);
  const key=entry?.request;
  if(typeof key!=='string'||!key.trim())throw Error('Identificatorul operațiunii lipsește.');
  const body=JSON.stringify([action,entry]);
@@ -54,6 +55,7 @@ export function submitPastryChange(action:'pastry.post'|'pastry.edit',entry:Stoc
 export async function resumePastryChanges(){
  const connection=db;
  if(!connection.open||getDeviceRole()!=='writer')return;
+ preparePastryWriter(connection);
  // Always re-read after a network wait. A user may have completed and
  // acknowledged the next operation in the meantime.
  while(connection===db&&connection.open&&getDeviceRole()==='writer'){
@@ -88,6 +90,7 @@ function validateReport(report:PastryReport,day:string){
 async function loadPastryReport(day:string,connection:typeof db,writer:boolean):Promise<OfficeSnapshot>{
  if(day&&!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('Dată invalidă.');
  if(writer){
+  preparePastryWriter(connection);
   let syncIssue='';
   try{await flushPastrySales()}catch{syncIssue='O mișcare de stoc așteaptă sincronizarea. Verifică soldul și conexiunea.'}
   const assertCurrent=()=>{
@@ -140,6 +143,11 @@ async function loadPastryReport(day:string,connection:typeof db,writer:boolean):
       WHERE is_active=1 AND external_product_id IS NOT NULL GROUP BY external_product_id HAVING COUNT(*)=1`).all() as LocalStock[];
     const local=new Map(rows.map(row=>[row.external_product_id,row]));
     const pending=new Set(connection.prepare('SELECT DISTINCT product FROM pastry_cash_events WHERE sent=0').pluck().all() as string[]);
+    for(const {entry,status} of records(connection)){
+      if(status==='confirmed')continue;
+      pending.add(entry.product);
+      if('toProduct' in entry)pending.add(entry.toProduct);
+    }
     for(const id of [...pending]){
       const family=snapshot.aliases?.[id]??snapshot.saleAliases?.[id];
       if(family)pending.add(family);
@@ -199,6 +207,7 @@ export function flushPastrySales():Promise<void>{
  const done=Promise.resolve().then(async()=>{
   try{
    if(!connection.open||getDeviceRole()!=='writer'||connection!==db)return;
+   preparePastryWriter(connection);
    const next=nextMovement(connection);
    const current=()=>connection===db&&connection.open&&getDeviceRole()==='writer';
    while(current()){
